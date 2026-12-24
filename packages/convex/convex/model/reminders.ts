@@ -3,7 +3,7 @@
 // rescheduled whenever the task changes, is done, or moves to its next repeat.
 
 import { addDays, todayIn, type CivilDate } from "@kriyan/core/dates";
-import { reminderInstants } from "@kriyan/core/reminders";
+import { reminderAnchor, reminderInstants } from "@kriyan/core/reminders";
 import { occurrences } from "@kriyan/core/repeat";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -26,17 +26,30 @@ export async function cancelReminders(ctx: MutationCtx, taskId: Id<"tasks">): Pr
   }
 }
 
+/** When a task with a due date and no day of its own rings next: before it's due. */
+function dueReminders(
+  task: Pick<Doc<"tasks">, "deadline" | "dueTime" | "reminders">,
+  timeZone: string,
+  now: number,
+): { date: CivilDate; instants: number[] } | null {
+  const due = reminderAnchor(task);
+  if (!due) return null;
+  const instants = reminderInstants(due, task.reminders, timeZone).filter((at) => at > now);
+  return instants.length ? { date: due.date, instants } : null;
+}
+
 /**
  * The occurrence whose reminders ring next, and when: the task's own date while it still has
  * one to ring. A repeat's date only moves when it's ticked off, and events never are, so once
  * that date's reminders have rung the next occurrence on the schedule gets its own.
  */
 export function nextReminders(
-  task: Pick<Doc<"tasks">, "date" | "time" | "reminders" | "repeat" | "repeatFirst">,
+  task: Pick<Doc<"tasks">, "date" | "time" | "deadline" | "dueTime" | "reminders" | "repeat" | "repeatFirst">,
   timeZone: string,
   now: number,
 ): { date: CivilDate; instants: number[] } | null {
-  if (!task.date || task.reminders.length === 0) return null;
+  if (task.reminders.length === 0) return null;
+  if (!task.date) return dueReminders(task, timeZone, now);
   const ringing = (date: CivilDate) =>
     reminderInstants({ date, time: task.time }, task.reminders, timeZone).filter((at) => at > now);
   const own = ringing(task.date);

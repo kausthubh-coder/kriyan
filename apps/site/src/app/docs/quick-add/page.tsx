@@ -39,7 +39,7 @@ const SECTIONS: { id: string; title: string; intro: string; examples: string[] }
     id: "times",
     title: "Times",
     intro:
-      "Write times with am or pm, or on the 24-hour clock. “at 5” on its own means 17:00, because few things start at 5 in the morning. A range sets the start and the length. A time with no date puts the task on today.",
+      "Write times with am or pm, or on the 24-hour clock. “at 5” and “5:30” on their own mean 17:00 and 17:30, because few things start at 5 in the morning; write 05:30 or 5:30am when you mean it. A range sets the start and the length, past midnight too. A time with no date puts the task on today.",
     examples: [
       "standup 9:30am",
       "gym 18:00",
@@ -47,6 +47,8 @@ const SECTIONS: { id: string; title: string; intro: string; examples: string[] }
       "lunch with Maya noon",
       "standup tomorrow 9:30-9:45am",
       "workshop thu 14:00-15:30",
+      "pick up kids 3:30",
+      "party sat 10pm-2am",
     ],
   },
   {
@@ -65,12 +67,13 @@ const SECTIONS: { id: string; title: string; intro: string; examples: string[] }
     id: "repeats",
     title: "Repeats",
     intro:
-      "A repeat starts on its first date from today. Add “until” or “N times” to end it, and “after done” (or every!) to count from when you finish instead of from the schedule.",
+      "A repeat starts on its first date from today. Add “until” or “N times” to end it, and “after done” (or every!) to count from when you finish instead of from the schedule. Weekdays with an “until” repeat without “every”.",
     examples: [
       "water plants daily",
       "review inbox every weekday",
       "Calculus II lecture every tue and thu 9am for 1h30 until dec 11",
       "yoga every mon wed fri 7am",
+      "class mon wed fri 10-10:50am until may 7",
       "team sync every 2 weeks on mon",
       "1:1 every other thu 15:00",
       "clean the flat every other week",
@@ -89,25 +92,27 @@ const SECTIONS: { id: string; title: string; intro: string; examples: string[] }
     id: "reminders",
     title: "Reminders",
     intro:
-      "Start with “remind”, and add more with “and”. A reminder on a task with no date puts the task on today.",
+      "Start with “remind”, and add more with “and”. On a task with only a due date, reminders count back from when it’s due. A reminder on a task with neither puts the task on today.",
     examples: [
       "essay fri 5pm remind 1h before",
       "flight sat 7am remind 1 day before and 2h before",
       "rent every month on the 1st remind day before at 20:00",
       "pick up parcel thu remind on the day at 8am",
       "take tablets remind at 9pm",
+      "essay due mon 5pm remind 1 day before",
     ],
   },
   {
     id: "deadlines",
     title: "Deadlines",
     intro:
-      "“due” and “by” set when something is due, without planning it for that day. A time right after the due day is the due time.",
+      "“due” and “by” set when something is due, without planning it for that day. A time right after the due day is the due time, and midnight is the end of that day.",
     examples: [
       "problem set due thu",
       "tax return by 31 oct",
       "slides fri 10am due mon",
       "workshop 8 coding due fri 23:55",
+      "cover letter by midnight",
     ],
   },
 ];

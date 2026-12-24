@@ -176,12 +176,17 @@ export function describeReminder(reminder: Reminder): string {
 
 /**
  * The line under a reminder's title, said from the day it rings: "Starts at 14:30" on the
- * day, "Tomorrow at 09:00" or "Tomorrow" the evening before, "Fri 16 Oct" further ahead.
+ * day, "Tomorrow at 09:00" or "Tomorrow" the evening before, "Fri 16 Oct" further ahead. With
+ * `due`, the date is when it's due, not when it starts: "Due tomorrow, 17:00".
  */
 export function reminderBody(
-  occurrence: { date: CivilDate; time?: number | null },
+  occurrence: { date: CivilDate; time?: number | null; due?: boolean },
   ringsOn: CivilDate,
 ): string {
+  if (occurrence.due)
+    return formatDue(occurrence.date, occurrence.time, ringsOn).replace(/Today|Tomorrow|Yesterday/, (word) =>
+      word.toLowerCase(),
+    );
   const day = formatDay(occurrence.date, ringsOn);
   if (occurrence.time === undefined || occurrence.time === null) return day;
   const at = formatClock(occurrence.time);

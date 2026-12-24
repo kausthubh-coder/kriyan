@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { todayIn } from "@kriyan/core/dates";
 import { reminderBody } from "@kriyan/core/format";
+import { reminderAnchor } from "@kriyan/core/reminders";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { getProfile } from "./model/owner";
@@ -11,8 +12,8 @@ export const payload = internalQuery({
   handler: async (ctx, { taskId, fireAt, date }) => {
     const task = await ctx.db.get(taskId);
     if (!task || task.deletedAt !== undefined || task.doneAt !== undefined) return null;
-    const occurrence = date ?? task.date;
-    if (!occurrence) return null;
+    const anchor = reminderAnchor(task);
+    if (!anchor) return null;
     const { timeZone } = await getProfile(ctx, task.ownerId);
     const tokens = await ctx.db
       .query("pushTokens")
@@ -25,7 +26,7 @@ export const payload = internalQuery({
     return {
       ownerId: task.ownerId,
       title: task.title,
-      body: reminderBody({ date: occurrence, time: task.time }, todayIn(timeZone, fireAt)),
+      body: reminderBody({ ...anchor, date: date ?? anchor.date }, todayIn(timeZone, fireAt)),
       tokens: tokens.map((t) => t.token),
       web: browsers.map((b) => ({ endpoint: b.endpoint, p256dh: b.p256dh, auth: b.auth })),
     };
@@ -72,7 +73,7 @@ export const forget = internalMutation({
  * Both are best effort; a missed push is not retried.
  */
 export const fire = internalAction({
-  // `date` is the occurrence the reminder is for. Jobs scheduled before it existed leave it
+  // `date` is the occurrence the reminder is for, or the due date of a task with no day. Jobs scheduled before it existed leave it
   // out and mean the task's own date.
   args: { taskId: v.id("tasks"), fireAt: v.number(), date: v.optional(v.string()) },
   handler: async (ctx, { taskId, fireAt, date }) => {

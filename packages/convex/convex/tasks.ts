@@ -34,10 +34,17 @@ export const add = mutation({
 
 /** Quick add: one sentence, parsed on the server with the same grammar as everywhere else. */
 export const addText = mutation({
-  args: { text: v.string(), spaceId: v.optional(v.id("spaces")), date: v.optional(v.string()) },
-  handler: async (ctx, { text, spaceId, date }) =>
+  args: {
+    text: v.string(),
+    spaceId: v.optional(v.id("spaces")),
+    date: v.optional(v.string()),
+    /** The device's today, so "tomorrow" is the day its preview showed. Older apps leave it out. */
+    today: v.optional(v.string()),
+  },
+  handler: async (ctx, { text, spaceId, date, today }) =>
     Tasks.addFromText(ctx, await requireOwner(ctx), text, {
       source: "app",
+      ...(today !== undefined ? { today } : {}),
       defaults: { ...(spaceId ? { spaceId } : {}), ...(date ? { date } : {}) },
     }),
 });
