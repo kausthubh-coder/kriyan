@@ -153,7 +153,7 @@ Every gesture has a visible twin: swipe right to complete has a checkbox, swipe 
 - **First use:** says what goes here and offers one action ("Add your first task").
 - **No results:** echoes the query and offers to clear the filter.
 - **Cleared:** "Nothing left today." with a check, and no button.
-- **Offline:** a quiet banner; edits queue and sync.
+- **Offline:** a quiet banner; edits wait in the open app and sync when it's back. Closing the page on unsent edits asks first.
 - **Error:** says what happened and what to do.
 
 ## 8. Keyboard

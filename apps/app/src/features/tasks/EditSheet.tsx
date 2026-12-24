@@ -20,6 +20,7 @@ import {
 import { firstOccurrence } from "@kriyan/core/parse";
 import type { Reminder } from "@kriyan/core/reminders";
 import { sameRepeat, type Repeat } from "@kriyan/core/repeat";
+import { useSaveOnLeave } from "@/data/leave";
 import { useClock } from "@/data/time";
 import { useGoals, useSpaces, type TaskDoc } from "@/data/views";
 import { ensureNotifications } from "@/features/notifications/register";
@@ -100,14 +101,24 @@ export function EditSheet({
   const goals = useGoals();
   const update = useMutation(api.tasks.update);
   const [title, setTitle] = useState(task.title);
+  // Renamed elsewhere (an agent, another device) while this is open: follow it, unless the
+  // person has started on a title of their own.
+  const [seen, setSeen] = useState(task.title);
+  if (task.title !== seen) {
+    setSeen(task.title);
+    if (title === seen) setTitle(task.title);
+  }
   const [open, setOpen] = useState<Picker | null>(initial ?? null);
   const save = (patch: Omit<Parameters<typeof update>[0], "id">) =>
     update({ id: task._id, ...patch }).catch((e: unknown) => showToast(errorText(e)));
   const saveTitle = () => {
     const t = title.trim();
-    if (t && t !== task.title) void save({ title: t });
+    const changed = t !== "" && t !== task.title;
+    if (changed) void save({ title: t });
     else setTitle(task.title);
+    return changed;
   };
+  useSaveOnLeave(() => title !== seen && saveTitle());
   const space = spaces?.find((sp) => sp._id === task.spaceId);
   const goal = goals?.find((g) => g._id === task.goalId);
   const day = task.date ?? today;
