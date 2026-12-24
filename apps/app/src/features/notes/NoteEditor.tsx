@@ -16,6 +16,7 @@ import {
 } from "lucide-react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { createStore } from "@/data/store";
+import { useSaveOnLeave } from "@/data/leave";
 import { useIsPhone, useType } from "@/theme/layout";
 import { c, hex, r, s, shadows } from "@/theme/tokens";
 import { AutoInput } from "@/ui/AutoInput";
@@ -66,26 +67,25 @@ export function NoteEditor({ value, onChange, placeholder }: Props) {
   // A change from elsewhere (an agent, another device) replaces the note when we're not editing.
   useEffect(() => {
     if (focus === null && value !== lastSaved.current) {
-      setBlocks(parseNote(value));
+      const next = parseNote(value);
+      setBlocks(next);
+      // What closing the editor saves, so it can't put the old note back over this one.
+      latest.current = next;
       lastSaved.current = value;
     }
   }, [value, focus]);
 
   const save = () => {
     const md = serializeNote(latest.current);
-    if (md !== lastSaved.current) {
-      lastSaved.current = md;
-      onChange(md);
-    }
+    if (md === lastSaved.current) return false;
+    lastSaved.current = md;
+    onChange(md);
+    return true;
   };
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-      save();
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  useSaveOnLeave(() => {
+    if (timer.current) clearTimeout(timer.current);
+    return save();
+  });
 
   const commit = (next: Block[]) => {
     setBlocks(next);

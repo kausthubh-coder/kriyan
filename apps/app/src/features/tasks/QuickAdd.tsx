@@ -6,6 +6,7 @@
 import { playSound } from "@/features/feel/sound";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Platform, Text, TextInput, View, type TextStyle } from "react-native";
+import { router } from "expo-router";
 import { useMutation } from "convex/react";
 import {
   AlarmClock,
@@ -24,6 +25,7 @@ import { diffDays, formatClock, type CivilDate } from "@kriyan/core/dates";
 import { formatDay, formatDue, formatDuration, describeReminder, describeRepeat } from "@kriyan/core/format";
 import { parseTask, type ParsedTask, type SpanKind } from "@kriyan/core/parse";
 import type { Repeat } from "@kriyan/core/repeat";
+import { offline } from "@/data/convex";
 import { useClock } from "@/data/time";
 import { useSpaces, type SpaceNode } from "@/data/views";
 import { ensureNotifications } from "@/features/notifications/register";
@@ -189,10 +191,12 @@ export const QuickAdd = forwardRef<QuickAddHandle, Props>(function QuickAdd(
   const input = useRef<TextInput>(null);
   const [text, setText] = useState(initialText ?? "");
   const [kind, setKind] = useState<Kind>("task");
-  const [busy, setBusy] = useState(false);
   // A hardware Enter fires both the key handler and onSubmitEditing in the same frame, before
-  // `busy` re-renders: the ref stops the second from adding the task again.
-  const submitting = useRef(false);
+  // the emptied field re-renders: the ref stops the second from adding the task again.
+  const sent = useRef(false);
+  useEffect(() => {
+    sent.current = false;
+  }, [text]);
   const sheet = variant === "sheet";
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), []);
 
@@ -221,9 +225,13 @@ export const QuickAdd = forwardRef<QuickAddHandle, Props>(function QuickAdd(
 
   const submit = async () => {
     const value = text.trim();
-    if (!value || submitting.current) return;
-    submitting.current = true;
-    setBusy(true);
+    if (!value || sent.current) return;
+    sent.current = true;
+    // The field is free for the next one at once: on a slow connection, clearing it when the
+    // server answered wiped whatever had been typed since.
+    setText("");
+    onAdded?.();
+    if (offline()) showToast(`Waiting for a connection: ${parsed.title || value}`);
     try {
       if (kind === "habit") {
         const space = parsed.spaceName ? findSpace(spaces, parsed.spaceName) : undefined;
@@ -253,13 +261,13 @@ export const QuickAdd = forwardRef<QuickAddHandle, Props>(function QuickAdd(
         if (parsed.reminders.length || parsed.time !== undefined) void ensureNotifications();
       }
       playSound("tick");
-      setText("");
-      onAdded?.();
     } catch (e) {
-      showToast(errorText(e));
-    } finally {
-      submitting.current = false;
-      setBusy(false);
+      // The field may hold the next task by now, or be gone: the words come back in a new Add.
+      showToast(
+        errorText(e),
+        { label: "Edit", run: () => router.push({ pathname: "/add", params: { text: value } }) },
+        10_000,
+      );
     }
   };
 
@@ -406,7 +414,7 @@ export const QuickAdd = forwardRef<QuickAddHandle, Props>(function QuickAdd(
         role="button"
         accessibilityLabel={buttonLabel}
         onPress={() => void submit()}
-        disabled={!parsed.title.trim() || busy}
+        disabled={!parsed.title.trim()}
         hoverBg={null}
         style={({ hovered }: { hovered?: boolean }) => ({
           height: 56,

@@ -5,6 +5,7 @@ import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { api } from "@kriyan/convex/api";
 import type { Id } from "@kriyan/convex/dataModel";
 import { convex } from "@/data/convex";
+import { holdLists } from "@/data/hold";
 import { createStore } from "@/data/store";
 import { formatDay } from "@kriyan/core/format";
 import { formatClock, todayIn } from "@kriyan/core/dates";
@@ -16,19 +17,13 @@ import { commitHaptic } from "./haptics";
 type Completion = FunctionReturnType<typeof api.tasks.complete>;
 type SeriesUndo = NonNullable<FunctionReturnType<typeof api.tasks.skip>["undo"]>;
 
-/**
- * Rows ticked a moment ago, by `tickKey`: they show as done and stay in place until the server
- * catches up.
- */
+/** Rows ticked a moment ago, by `tickKey`: they show as done until the server catches up. */
 export const ticking = createStore<Record<string, true>>({});
 
 /** A repeat shows a row for each open day, and ticking one leaves the others open. */
 export function tickKey(task: { _id: string; date?: string | null }): string {
   return `${task._id}|${task.date ?? ""}`;
 }
-
-/** How long a ticked row stays where it was before it moves to Done. */
-const LINGER_MS = 900;
 
 function setTicking(id: string, on: boolean) {
   ticking.set((prev) => {
@@ -60,46 +55,39 @@ export function completeTask(task: {
   const key = tickKey(task);
   if (task.event || ticking.get()[key]) return;
   setTicking(key, true);
+  // The lists hold still for a moment, so the row doesn't jump from under the pointer. Only the
+  // picture waits: the tick is sent now, or closing the tab in that moment would lose it.
+  const hold = holdLists();
   commitHaptic();
   playSound("done");
   let completion: Completion | null = null;
-  let sent = false;
   let undoAsked = false;
   const undo = (done: Completion) =>
-    void convex
-      .mutation(api.tasks.undoComplete, { id, completion: done })
-      .catch((e: unknown) => showToast(errorText(e)));
-  const timer = setTimeout(() => {
-    sent = true;
     convex
-      .mutation(api.tasks.complete, { id, date: task.date ?? null })
-      .then((result) => {
-        completion = result;
-        // Undo was pressed while the tick was on its way: take it back now that it landed.
-        if (undoAsked) return undo(result);
-        if (result.next)
-          updateToast(
-            toast,
-            `Done: ${task.title}. Next: ${formatDay(result.next, todayIn(deviceTimeZone()))}`,
-          );
-      })
-      .catch((error: unknown) => {
-        showToast(errorText(error));
-      })
-      .finally(() => setTicking(key, false));
-  }, LINGER_MS);
+      .mutation(api.tasks.undoComplete, { id, completion: done })
+      .catch((e: unknown) => showToast(errorText(e)))
+      .finally(hold.letGo);
   const toast = showToast(`Done: ${task.title}`, {
     label: "Undo",
     run: () => {
-      if (completion) return undo(completion);
-      if (sent) {
-        undoAsked = true;
-        return;
-      }
-      clearTimeout(timer);
-      setTicking(key, false);
+      if (completion) void undo(completion);
+      else undoAsked = true;
     },
   });
+  convex
+    .mutation(api.tasks.complete, { id, date: task.date ?? null })
+    .then((result) => {
+      completion = result;
+      // Undo was pressed while the tick was on its way: take it back now that it landed.
+      if (undoAsked) return undo(result);
+      if (result.next)
+        updateToast(toast, `Done: ${task.title}. Next: ${formatDay(result.next, todayIn(deviceTimeZone()))}`);
+    })
+    .catch((error: unknown) => {
+      hold.letGo();
+      showToast(errorText(error));
+    })
+    .finally(() => void hold.over.then(() => setTicking(key, false)));
 }
 
 export function reopenTask(id: Id<"tasks">) {

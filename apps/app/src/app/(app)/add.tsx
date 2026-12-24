@@ -9,10 +9,16 @@ import { goBack } from "@/ui/Screen";
 
 /**
  * `/add?date=2026-10-24&time=13:30` (a free stretch's "+ 13:30") starts with those words;
- * `?spaceId=` (a space's Add) puts what's added in that space.
+ * `?spaceId=` (a space's Add) puts what's added in that space; `?text=` starts with a sentence
+ * the server refused, to fix it.
  */
 export default function AddRoute() {
-  const { date, time, spaceId } = useLocalSearchParams<{ date?: string; time?: string; spaceId?: string }>();
+  const { date, time, spaceId, text } = useLocalSearchParams<{
+    date?: string;
+    time?: string;
+    spaceId?: string;
+    text?: string;
+  }>();
   const { today } = useClock();
   const minutes = time ? (parseTask(`x at ${time}`, today).time ?? null) : null;
   const day = date && isCivilDate(date) ? date : minutes !== null ? today : null;
@@ -22,7 +28,7 @@ export default function AddRoute() {
       onClose={() => goBack("/today")}
       defaultDate={day ?? today}
       defaultSpaceId={spaceId ? (spaceId as Id<"spaces">) : undefined}
-      initialText={minutes !== null && day ? whenWords(day, minutes, today) : undefined}
+      initialText={text ?? (minutes !== null && day ? whenWords(day, minutes, today) : undefined)}
     />
   );
 }
