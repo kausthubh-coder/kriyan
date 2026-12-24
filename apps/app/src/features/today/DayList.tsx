@@ -11,7 +11,7 @@ import { isSpaceBlock, rowFact, showsSpaceName, type DayItem } from "@kriyan/cor
 import type { TaskView } from "@/data/views";
 import { selection } from "@/features/shell/context";
 import { rowRegistry } from "@/features/shell/rows";
-import { completeTask, moveTasks, reopenTask, ticking } from "@/features/tasks/actions";
+import { completeTask, moveTasks, reopenTask, tickKey, ticking } from "@/features/tasks/actions";
 import { LineRow } from "@/features/tasks/LineRow";
 import { DayPicker } from "@/features/tasks/pickers";
 import { c, hex, spaceTone } from "@/theme/tokens";
@@ -155,14 +155,14 @@ function ItemRow({
   const task = src?.type === "task" ? src.task : null;
   const routine = src?.type === "routine" ? src.routine : null;
   const habit = src?.type === "habit" ? src.habit : null;
-  const isTicking = ticking.useValue((t) => Boolean(task && t[task._id]));
+  const isTicking = ticking.useValue((t) => Boolean(task && t[tickKey(task)]));
   useEffect(() => {
     if (!task) return;
-    rowRegistry.set(task._id, task);
+    rowRegistry.set(item.id, task);
     return () => {
-      rowRegistry.delete(task._id);
+      rowRegistry.delete(item.id);
     };
-  }, [task]);
+  }, [item.id, task]);
   const done = item.done || isTicking;
   const color = task?.color ?? routine?.color ?? habit?.color ?? null;
   const tick = () => {

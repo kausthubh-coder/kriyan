@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { todayIn } from "@kriyan/core/dates";
 import { reminderBody } from "@kriyan/core/format";
+import { timeOn } from "@kriyan/core/repeat";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { getProfile } from "./model/owner";
@@ -25,7 +26,7 @@ export const payload = internalQuery({
     return {
       ownerId: task.ownerId,
       title: task.title,
-      body: reminderBody({ date: occurrence, time: task.time }, todayIn(timeZone, fireAt)),
+      body: reminderBody({ date: occurrence, time: timeOn(task, occurrence) }, todayIn(timeZone, fireAt)),
       tokens: tokens.map((t) => t.token),
       web: browsers.map((b) => ({ endpoint: b.endpoint, p256dh: b.p256dh, auth: b.auth })),
     };

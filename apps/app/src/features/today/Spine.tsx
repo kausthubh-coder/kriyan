@@ -15,7 +15,7 @@ import { formatClock } from "@kriyan/core/dates";
 import { formatDuration, formatTimeRange } from "@kriyan/core/format";
 import { type } from "@kriyan/core/tokens";
 import type { TaskView } from "@/data/views";
-import { completeTask, reopenTask, ticking } from "@/features/tasks/actions";
+import { completeTask, reopenTask, tickKey, ticking } from "@/features/tasks/actions";
 import { openTask } from "@/features/tasks/TaskRow";
 import { roleStyle, useIsPhone } from "@/theme/layout";
 import { c, hex, r, s, spaceTone, sz } from "@/theme/tokens";
@@ -78,7 +78,7 @@ export function Spine({ date, items, now, dayStart, reviewAt = null, droppable =
             key={row.key}
             task={row.task}
             start={row.at}
-            done={row.task.done || Boolean(ticked[row.task._id])}
+            done={row.task.done || Boolean(ticked[tickKey(row.task)])}
           />
         );
       case "gap":
@@ -159,7 +159,7 @@ function Item({ task: t, start, done }: { task: TaskView; start: number; done: b
       <Press
         role="button"
         accessibilityLabel={`Open ${t.title}, ${formatTimeRange(start, t.length ?? undefined)}`}
-        onPress={() => openTask(t._id)}
+        onPress={() => openTask(t)}
         hoverBg={null}
         scale={false}
         style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: s.s1 }}

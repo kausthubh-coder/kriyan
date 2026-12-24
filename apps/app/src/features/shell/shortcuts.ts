@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { router, usePathname } from "expo-router";
 import { completeTask, deleteTask } from "@/features/tasks/actions";
 import { panelOpenedByKeyboard } from "@/features/tasks/panelState";
+import { taskHref } from "@/features/tasks/TaskRow";
 import { runNewestAction } from "@/ui/toast";
 import { closeCommand, openCommand, quickAddTarget, selection, shellState } from "./context";
 import { rowRegistry } from "./rows";
@@ -27,7 +28,7 @@ function openSelected(edit?: "when" | "repeat" | "space") {
   const id = selection.get().taskId;
   if (!id) return;
   panelOpenedByKeyboard.set(true);
-  router.push(edit ? `/task/${id}?edit=${edit}` : `/task/${id}`);
+  router.push(taskHref(rowRegistry.get(id) ?? { _id: id }, edit));
   setTimeout(() => panelOpenedByKeyboard.set(false), 400);
 }
 

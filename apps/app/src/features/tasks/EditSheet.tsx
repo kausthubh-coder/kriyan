@@ -86,10 +86,13 @@ function repeatOptions(day: string): [string, Repeat | null][] {
 
 export function EditSheet({
   task,
+  day: opened,
   onClose,
   initial,
 }: {
   task: TaskDoc;
+  /** The day it was opened on: which one of a repeat a new day is for. */
+  day?: string;
   onClose: () => void;
   initial?: Picker | null;
 }) {
@@ -101,6 +104,7 @@ export function EditSheet({
   const update = useMutation(api.tasks.update);
   const [title, setTitle] = useState(task.title);
   const [open, setOpen] = useState<Picker | null>(initial ?? null);
+  const [on, setOn] = useState(opened);
   const save = (patch: Omit<Parameters<typeof update>[0], "id">) =>
     update({ id: task._id, ...patch }).catch((e: unknown) => showToast(errorText(e)));
   const saveTitle = () => {
@@ -292,10 +296,14 @@ export function EditSheet({
           <>
             <PickTitle>Day</PickTitle>
             <MonthCard
-              value={task.date ?? null}
+              value={(repeat && on) || (task.date ?? null)}
               today={today}
               undated={false}
-              onPick={(date) => (setOpen(null), void save({ date }))}
+              onPick={(date) => {
+                setOpen(null);
+                void save({ date, ...(repeat ? { on: on ?? task.date } : {}) });
+                setOn(date);
+              }}
             />
             <WideButton
               kind="ghost"

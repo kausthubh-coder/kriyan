@@ -4,9 +4,11 @@
 import { ConvexError, type Infer } from "convex/values";
 import { groupRuns, runSummary } from "@kriyan/core/activity";
 import { zonedInstant, type CivilDate } from "@kriyan/core/dates";
+import { sameRepeat } from "@kriyan/core/repeat";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { actionKindV, taskBeforeV } from "../validators";
+import { scheduleReminders } from "./reminders";
 import * as Tasks from "./tasks";
 
 export type ActionKind = Infer<typeof actionKindV>;
@@ -43,12 +45,25 @@ export async function record(
   });
 }
 
-/** The fields a patch is about to overwrite, as they are now; null for the ones that are empty. */
-export function beforePatch(task: Doc<"tasks">, keys: string[]): TaskBefore {
+/**
+ * The fields a patch of `keys` overwrote, as they were; null for the ones that were empty. A repeat's
+ * changed days are kept as that change alone, so Undo leaves the person's later ones.
+ */
+export function beforePatch(was: Doc<"tasks">, now: Doc<"tasks">, keys: string[]): TaskBefore {
   const before: Record<string, unknown> = {};
-  for (const key of keys) {
-    if (key === "title") before.title = task.title;
-    else before[key] = (task as Record<string, unknown>)[key] ?? null;
+  const fields = new Set(keys);
+  const series = Tasks.undoOf(was, now);
+  if (series && (series.from !== series.until || series.was.length)) before.series = series;
+  if (series) {
+    fields.delete("date");
+    if (was.time === now.time) fields.delete("time");
+  } else if (!sameRepeat(was.repeat, now.repeat)) {
+    for (const key of ["date", "repeatFirst", "repeatFrom", "exceptions"]) fields.add(key);
+    if (was.time !== now.time) fields.add("time");
+  }
+  for (const key of fields) {
+    if (key === "title") before.title = was.title;
+    else before[key] = (was as Record<string, unknown>)[key] ?? null;
   }
   return before as TaskBefore;
 }
@@ -117,7 +132,20 @@ export async function undo(ctx: MutationCtx, ownerId: string, id: Id<"agentActio
     case "move":
       if (task.deletedAt !== undefined)
         throw new ConvexError("That task was deleted since; restore it first.");
-      if (row.before) await Tasks.updateTask(ctx, ownerId, row.taskId, row.before);
+      if (row.before) {
+        const { series, repeatFirst, repeatFrom, exceptions, ...fields } = row.before;
+        await Tasks.updateTask(ctx, ownerId, row.taskId, fields);
+        if (series) await Tasks.undoDays(ctx, ownerId, row.taskId, series);
+        // The rule changed, which had started the series again: its start and its days come back too.
+        if (repeatFirst !== undefined) {
+          await ctx.db.patch(row.taskId, {
+            repeatFirst: repeatFirst ?? undefined,
+            repeatFrom: repeatFrom ?? undefined,
+            exceptions: exceptions ?? undefined,
+          });
+          await scheduleReminders(ctx, row.taskId);
+        }
+      }
       break;
     case "done":
       if (!row.completion) throw new ConvexError("That tick can't be undone from here.");
