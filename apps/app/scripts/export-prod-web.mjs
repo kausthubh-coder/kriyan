@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { preloadClerk } from "./preload-clerk.mjs";
 
 const app = new URL("..", import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1");
 const envFile = process.env.KRIYAN_PROD_APP_ENV ?? join(homedir(), ".kriyan", "prod-env", "app.env");
@@ -52,4 +53,5 @@ if (kept) {
 }
 if (!existsSync(join(dist, "vercel.json")))
   throw new Error("dist/vercel.json is missing (it comes from public/).");
+console.log(`\nPreloads ${preloadClerk(dist, env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY)}`);
 console.log(`\ndist/ is ready for app.kriyan.app: Convex ${host}, single-page rewrites in vercel.json.`);
