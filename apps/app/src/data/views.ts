@@ -1,7 +1,9 @@
-// The screens' queries. Each waits for Convex to have the Clerk token, so a query never
-// runs signed out; `undefined` means loading.
+// The screens' queries. Each starts once Clerk says someone is signed in; the client holds it
+// until it has the token (data/convex.ts), so the two reach Convex together and no query runs
+// signed out. `undefined` means loading.
 
-import { useConvexAuth, useQuery } from "convex/react";
+import { useAuth } from "@clerk/expo";
+import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@kriyan/convex/api";
 import type { Id } from "@kriyan/convex/dataModel";
@@ -19,8 +21,8 @@ export type Profile = FunctionReturnType<typeof api.account.profile>;
 export type AskView = FunctionReturnType<typeof api.assistant.asks>[number];
 export type ActionView = FunctionReturnType<typeof api.assistant.activity>[number];
 
-function useAuthed() {
-  return useConvexAuth().isAuthenticated;
+export function useAuthed(): boolean {
+  return useAuth().isSignedIn === true;
 }
 
 export function useTodayView() {
