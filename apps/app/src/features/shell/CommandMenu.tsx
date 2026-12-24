@@ -32,6 +32,7 @@ import { useClock } from "@/data/time";
 import { useInboxView, useSpaces, useTodayView, useWeekView, type TaskView } from "@/data/views";
 import { closeDay, completeTask, deleteTask, errorText, moveTasks } from "@/features/tasks/actions";
 import { findSpace } from "@/features/tasks/QuickAdd";
+import { openTask, taskHref } from "@/features/tasks/TaskRow";
 import { useIsPhone, useType } from "@/theme/layout";
 import { c, hex, r, s, shadows, spaceTone } from "@/theme/tokens";
 import { Dot, Ring } from "@/ui/bits";
@@ -199,7 +200,7 @@ function Menu() {
     // The selected row's commands, each with its key. After Go to, so Enter on an empty menu
     // never changes a task.
     if (selected) {
-      const edit = (what: string) => () => router.push(`/task/${selected._id}?edit=${what}`);
+      const edit = (what: string) => () => router.push(taskHref(selected, what));
       const commands: Omit<Item, "group">[] = [
         ...(selected.done || selected.event
           ? []
@@ -268,7 +269,7 @@ function Menu() {
           label: t.title,
           leading: <Ring color={spaceTone(t.color).dot} done={t.done} size={16} />,
           hint: t.spacePath ?? (t.date ? formatDay(t.date, today) : "Inbox"),
-          run: () => router.push(`/task/${t._id}`),
+          run: () => openTask(t),
         });
         if (seen.size >= 8) break;
       }

@@ -4,9 +4,11 @@ import {
   actionKindV,
   colorV,
   earlierWindowV,
+  exceptionV,
   reminderV,
   repeatV,
   routinePartV,
+  seriesUndoV,
   sourceV,
   stepV,
   taskBeforeV,
@@ -67,7 +69,7 @@ export default defineSchema({
     ownerId: v.string(),
     title: v.string(),
     spaceId: v.optional(v.id("spaces")),
-    /** Civil date (YYYY-MM-DD) it is planned for. For a repeating task, the next occurrence. */
+    /** Civil date (YYYY-MM-DD) it is planned for. For a repeating task, the earliest open occurrence. */
     date: v.optional(v.string()),
     /** Minutes after midnight. */
     time: v.optional(v.number()),
@@ -79,6 +81,10 @@ export default defineSchema({
     repeat: v.optional(repeatV),
     /** First date of the repeat, so counts and "every 2 weeks" stay anchored. */
     repeatFirst: v.optional(v.string()),
+    /** The rule date a repeat's open occurrences start from, when that isn't `date` (core's repeat.ts). */
+    repeatFrom: v.optional(v.string()),
+    /** Days of the repeat that moved, or were done or skipped before an earlier one. */
+    exceptions: v.optional(v.array(exceptionV)),
     reminders: v.array(reminderV),
     /** Markdown. */
     note: v.optional(v.string()),
@@ -137,6 +143,10 @@ export default defineSchema({
     doneOn: v.string(),
     /** Planned minutes, counted on the Progress heatmap. */
     minutes: v.number(),
+    /** The occurrence's own time, when it differed from the task's; null for no time. */
+    time: v.optional(v.union(v.number(), v.null())),
+    /** What the tick changed on a repeat, for Undo. */
+    undo: v.optional(seriesUndoV),
   })
     .index("by_owner_and_doneOn", ["ownerId", "doneOn"])
     .index("by_owner_and_date", ["ownerId", "date"])
@@ -251,7 +261,15 @@ export default defineSchema({
     answeredAt: v.optional(v.number()),
     /** What Kriyan did itself, so Undo can take it back. */
     taskIds: v.optional(v.array(v.id("tasks"))),
-    moved: v.optional(v.array(v.object({ taskId: v.id("tasks"), date: v.union(v.string(), v.null()) }))),
+    moved: v.optional(
+      v.array(
+        v.object({
+          taskId: v.id("tasks"),
+          date: v.union(v.string(), v.null()),
+          undo: v.optional(seriesUndoV),
+        }),
+      ),
+    ),
     undoneAt: v.optional(v.number()),
   })
     .index("by_owner", ["ownerId"])

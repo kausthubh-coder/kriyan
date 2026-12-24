@@ -14,9 +14,18 @@ import { showToast, updateToast } from "@/ui/toast";
 import { commitHaptic } from "./haptics";
 
 type Completion = FunctionReturnType<typeof api.tasks.complete>;
+type SeriesUndo = NonNullable<FunctionReturnType<typeof api.tasks.skip>["undo"]>;
 
-/** Rows ticked a moment ago: they show as done and stay in place until the server catches up. */
+/**
+ * Rows ticked a moment ago, by `tickKey`: they show as done and stay in place until the server
+ * catches up.
+ */
 export const ticking = createStore<Record<string, true>>({});
+
+/** A repeat shows a row for each open day, and ticking one leaves the others open. */
+export function tickKey(task: { _id: string; date?: string | null }): string {
+  return `${task._id}|${task.date ?? ""}`;
+}
 
 /** How long a ticked row stays where it was before it moves to Done. */
 const LINGER_MS = 900;
@@ -48,8 +57,9 @@ export function completeTask(task: {
   event?: boolean;
 }) {
   const id = task._id;
-  if (task.event || ticking.get()[id]) return;
-  setTicking(id, true);
+  const key = tickKey(task);
+  if (task.event || ticking.get()[key]) return;
+  setTicking(key, true);
   commitHaptic();
   playSound("done");
   let completion: Completion | null = null;
@@ -76,7 +86,7 @@ export function completeTask(task: {
       .catch((error: unknown) => {
         showToast(errorText(error));
       })
-      .finally(() => setTicking(id, false));
+      .finally(() => setTicking(key, false));
   }, LINGER_MS);
   const toast = showToast(`Done: ${task.title}`, {
     label: "Undo",
@@ -87,7 +97,7 @@ export function completeTask(task: {
         return;
       }
       clearTimeout(timer);
-      setTicking(id, false);
+      setTicking(key, false);
     },
   });
 }
@@ -117,20 +127,18 @@ export function restoreTask(task: { _id: Id<"tasks">; title: string }) {
     .catch((e: unknown) => showToast(errorText(e)));
 }
 
-/** Skips one occurrence of a repeating task (it moves to its next date), and offers Undo. */
-export function skipTask(task: { _id: Id<"tasks">; title: string; time: number | null }) {
+/** Skips the day of a repeating task that `task.date` names, and offers Undo. */
+export function skipTask(task: Placement) {
   commitHaptic();
   playSound("swoosh");
   return convex
-    .mutation(api.tasks.skip, { id: task._id })
-    .then(({ date, next }) => {
+    .mutation(api.tasks.skip, { id: task._id, ...viewed(task) })
+    .then(({ next, undo }) => {
       const where = next ? formatDay(next, todayIn(deviceTimeZone())) : "Recently deleted";
       showToast(`Skipped: ${task.title}. Next: ${where}`, {
         label: "Undo",
         run: () =>
-          void (next
-            ? convex.mutation(api.tasks.move, { ids: [task._id], date, time: task.time })
-            : convex.mutation(api.tasks.restore, { id: task._id })),
+          void (next ? undoMove([{ ...task, undo }]) : convex.mutation(api.tasks.restore, { id: task._id })),
       });
     })
     .catch((e: unknown) => showToast(errorText(e)));
@@ -140,15 +148,23 @@ export function skipTask(task: { _id: Id<"tasks">; title: string; time: number |
 export interface Placement {
   _id: Id<"tasks">;
   title: string;
+  /** The day the row shows; for a repeat, the one a move or a skip is about. */
   date: string | null;
   time: number | null;
+  /** What the server gave back for a repeat, to put its days where they were. */
+  undo?: SeriesUndo;
 }
 
-/** Gives tasks a time on the day they're on (a drag on the timeline). The block itself shows it. */
-export function placeTasks(ids: Id<"tasks">[], date: string | null, time?: number | null) {
+/** Tells the server which day of a repeat the person was looking at. */
+function viewed(task: { date: string | null }): { on?: string } {
+  return task.date ? { on: task.date } : {};
+}
+
+/** Gives a task a time on `date` (a drag on the timeline). The block itself shows it. */
+export function placeTask(task: Pick<Placement, "_id" | "date">, date: string, time: number) {
   playSound("tick");
   return convex
-    .mutation(api.tasks.move, { ids, date, ...(time !== undefined ? { time } : {}) })
+    .mutation(api.tasks.move, { ids: [task._id], date, time, ...viewed(task) })
     .catch((e: unknown) => showToast(errorText(e)));
 }
 
@@ -164,10 +180,19 @@ export function moveTasks(tasks: Placement[], date: string | null, time?: number
   const [only] = tasks;
   const text =
     tasks.length === 1 && only ? `Moved to ${where}: ${only.title}` : `Moved ${tasks.length} to ${where}`;
-  return convex
-    .mutation(api.tasks.move, { ids: tasks.map((t) => t._id), date, ...(time !== undefined ? { time } : {}) })
-    .then(() => {
-      showToast(text, { label: "Undo", run: () => void undoMove(tasks) });
+  return Promise.all(
+    tasks.map((t) =>
+      convex.mutation(api.tasks.move, {
+        ids: [t._id],
+        date,
+        ...(time !== undefined ? { time } : {}),
+        ...viewed(t),
+      }),
+    ),
+  )
+    .then((moved) => {
+      const back = tasks.map((t, i) => ({ ...t, undo: moved[i]?.[0]?.undo }));
+      showToast(text, { label: "Undo", run: () => void undoMove(back) });
     })
     .catch((e: unknown) => showToast(errorText(e)));
 }
@@ -192,17 +217,23 @@ export function closeDay(today: string) {
 /** Puts each task back on its own day and time; tasks that shared a place move back together. */
 async function undoMove(tasks: Placement[]) {
   const groups = new Map<string, Placement[]>();
+  const repeats: { _id: Id<"tasks">; undo: SeriesUndo }[] = [];
   for (const t of tasks) {
+    if (t.undo) {
+      repeats.push({ _id: t._id, undo: t.undo });
+      continue;
+    }
     const key = `${t.date}|${t.time}`;
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
   try {
-    await Promise.all(
-      [...groups.values()].map((group) => {
+    await Promise.all([
+      ...(repeats.length ? [convex.mutation(api.tasks.undoDays, { tasks: repeats })] : []),
+      ...[...groups.values()].map((group) => {
         const [{ date, time }] = group as [Placement];
         return convex.mutation(api.tasks.move, { ids: group.map((t) => t._id), date, time });
       }),
-    );
+    ]);
   } catch (e) {
     showToast(errorText(e));
   }
@@ -228,19 +259,18 @@ export function fillTask(
   playSound("tick");
   const range = `${formatClock(time)}–${formatClock(time + length)}`;
   return convex
-    .mutation(api.tasks.update, { id: task._id, date, time, length })
-    .then(() =>
+    .mutation(api.tasks.update, { id: task._id, date, time, length, ...viewed(task) })
+    .then((undo) =>
       showToast(`${task.title}, ${range}`, {
         label: "Undo",
-        run: () =>
-          void convex
-            .mutation(api.tasks.update, {
-              id: task._id,
-              date: task.date,
-              time: task.time,
-              length: task.length,
-            })
-            .catch((e: unknown) => showToast(errorText(e))),
+        run: () => {
+          if (undo) void undoMove([{ ...task, undo }]);
+          void updateTask({
+            id: task._id,
+            length: task.length,
+            ...(undo ? {} : { date: task.date, time: task.time }),
+          });
+        },
       }),
     )
     .catch((e: unknown) => showToast(errorText(e)));

@@ -1,5 +1,5 @@
 import { v, type Infer } from "convex/values";
-import type { Repeat } from "@kriyan/core/repeat";
+import type { Repeat, RepeatException, SeriesUndo } from "@kriyan/core/repeat";
 import type { Reminder } from "@kriyan/core/reminders";
 import { SPACE_COLORS, type SpaceColor } from "@kriyan/core/tokens";
 
@@ -35,6 +35,26 @@ export const repeatV = v.object({
     ),
   ),
   fromCompletion: v.optional(v.boolean()),
+});
+
+/** One day of a repeat that moved, or that's done or skipped (`to` is null). See core's repeat.ts. */
+export const exceptionV = v.object({
+  on: v.string(),
+  to: v.union(v.string(), v.null()),
+  time: v.optional(v.union(v.number(), v.null())),
+});
+
+/** What a change to a repeat's days replaced, for Undo. */
+export const seriesUndoV = v.object({
+  from: v.string(),
+  until: v.string(),
+  was: v.array(
+    v.object({
+      on: v.string(),
+      exception: v.union(exceptionV, v.null()),
+      reopen: v.optional(v.boolean()),
+    }),
+  ),
 });
 
 export const reminderV = v.union(
@@ -98,11 +118,19 @@ export const taskBeforeV = v.object({
   goalId: was(v.id("goals")),
   externalId: was(v.string()),
   prepFor: was(v.id("tasks")),
+  /** For a change to some of a repeat's days. */
+  series: v.optional(seriesUndoV),
+  /** For a new repeat rule, which starts the series again. */
+  repeatFirst: was(v.string()),
+  repeatFrom: was(v.string()),
+  exceptions: was(v.array(exceptionV)),
 });
 
 // The validators and the shared types in @kriyan/core must describe the same shapes.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const assertRepeat: Same<Infer<typeof repeatV>, Repeat> = true;
+const assertException: Same<Infer<typeof exceptionV>, RepeatException> = true;
+const assertUndo: Same<Infer<typeof seriesUndoV>, SeriesUndo> = true;
 const assertReminder: Same<Infer<typeof reminderV>, Reminder> = true;
 const assertColor: Same<Infer<typeof colorV>, SpaceColor> = true;
-export const _shapesMatch = assertRepeat && assertReminder && assertColor;
+export const _shapesMatch = assertRepeat && assertException && assertUndo && assertReminder && assertColor;

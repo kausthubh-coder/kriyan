@@ -51,7 +51,7 @@ export async function send(ctx: MutationCtx, ownerId: string, raw: string): Prom
       const moved = await Tasks.closeDay(ctx, ownerId, today);
       if (!moved.length) return answered("Nothing's left on today, so there was nothing to move.");
       return answered(`Moved ${moved.length} to tomorrow: ${listTitles(moved.map((t) => t.title))}.`, {
-        moved: moved.map((t) => ({ taskId: t._id, date: t.date })),
+        moved: moved.map((t) => ({ taskId: t._id, date: t.date, ...(t.undo ? { undo: t.undo } : {}) })),
       });
     }
     case "free": {
@@ -211,8 +211,9 @@ export async function undo(ctx: MutationCtx, ownerId: string, id: Id<"asks">): P
   }
   for (const m of row.moved ?? []) {
     const task = await ctx.db.get(m.taskId);
-    if (task && task.deletedAt === undefined && task.doneAt === undefined)
-      await Tasks.updateTask(ctx, ownerId, m.taskId, { date: m.date });
+    if (!task || task.deletedAt !== undefined || task.doneAt !== undefined) continue;
+    if (m.undo) await Tasks.undoDays(ctx, ownerId, m.taskId, m.undo);
+    else await Tasks.updateTask(ctx, ownerId, m.taskId, { date: m.date });
   }
   await ctx.db.patch(id, { undoneAt: Date.now() });
 }

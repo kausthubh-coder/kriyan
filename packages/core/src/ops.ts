@@ -126,6 +126,13 @@ const taskFields: Record<string, Schema> = {
   },
 };
 
+/** Which occurrence of a repeating task a change is about. */
+const onField: Schema = {
+  ...date,
+  description:
+    "For a repeating task: the date you read this occurrence on (its `date` in get_today, get_week or get_range). Only that one moves; the others stay on their days. Without it the earliest open one moves, and moving that one later also drops the ones it passes. Leave it out for a task that doesn't repeat.",
+};
+
 /** Fields that may be cleared with null in update_task. */
 const nullable = (s: Schema) => ({ oneOf: [s, { type: "null" }] });
 
@@ -247,10 +254,11 @@ const BASE_OPS: OpSpec[] = [
     destructive: true,
     idempotent: true,
     description:
-      "Change fields of a task. Pass null to clear a field. Changing the date of a repeating task moves only that occurrence; later ones keep their usual days. To change the days, change `repeat`.",
+      "Change fields of a task. Pass null to clear a field. Changing the date of a repeating task moves only one occurrence, the one you name in `on`; the others keep their usual days, and a time sent with the new date is that day's alone. A time on its own changes every day. To change the days, change `repeat`.",
     input: obj(
       {
         taskId: id("task"),
+        on: onField,
         ...patchFields,
       },
       ["taskId"],
@@ -262,7 +270,7 @@ const BASE_OPS: OpSpec[] = [
     kind: "write",
     destructive: true,
     description:
-      "Tick a task off. A repeating task moves to its next date. Send the date you read it on (null for a task with no date): if it has moved since, as after a retried call, the tick is refused instead of ticking the next occurrence too. The reply's completionId and date undo it with undo_complete.",
+      "Tick a task off. A repeating task moves to its next date. Send the date you read it on (null for a task with no date): that day's occurrence is ticked, and if nothing is open there any more, as after a retried call, the tick is refused instead of ticking the next one too. The reply's completionId and date undo it with undo_complete.",
     input: obj({ taskId: id("task"), date: nullable(date) }, ["taskId"]),
   },
   {
@@ -313,12 +321,14 @@ const BASE_OPS: OpSpec[] = [
     kind: "write",
     destructive: true,
     idempotent: true,
-    description: "Move tasks to a date, optionally at a time. Pass date null to unschedule.",
+    description:
+      "Move tasks to a date, optionally at a time. Pass date null to unschedule. A repeating task moves for one day only, time included: send `on` to say which.",
     input: obj(
       {
         taskIds: { type: "array", items: id("task") },
         date: nullable(date),
         time: nullable(minutes("Start time")),
+        on: onField,
       },
       ["taskIds", "date"],
     ),
@@ -563,7 +573,12 @@ const BULK_OPS: OpSpec[] = [
     description:
       "Change up to 100 tasks in one call, each patch like update_task (null clears a field). Each result says what was saved or why that one was refused.",
     input: obj(
-      { updates: batch(obj({ taskId: id("task"), ...patchFields }, ["taskId"]), "One patch per task.") },
+      {
+        updates: batch(
+          obj({ taskId: id("task"), on: onField, ...patchFields }, ["taskId"]),
+          "One patch per task.",
+        ),
+      },
       ["updates"],
     ),
   },
@@ -623,7 +638,7 @@ const BULK_OPS: OpSpec[] = [
     kind: "write",
     destructive: true,
     description:
-      "Skip one date of a repeating task (a class that's cancelled this week) without ticking it off: it moves to its next date by its rule. Send the date you read it on. Skipping the last one of an ended repeat deletes it.",
+      "Skip one date of a repeating task (a class that's cancelled this week) without ticking it off: that day goes and the others stay. Send the date you read it on; without it the earliest open one is skipped, which for a class can be weeks ago. Skipping the last one of an ended repeat deletes it.",
     input: obj({ taskId: id("task"), date: nullable(date) }, ["taskId"]),
   },
   {

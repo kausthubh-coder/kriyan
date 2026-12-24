@@ -25,12 +25,13 @@ function useAuthed() {
 
 export function useTodayView() {
   const { today } = useClock();
-  return useQuery(api.views.today, useAuthed() ? { today } : "skip");
+  return useQuery(api.views.today, useAuthed() ? { today, now: today } : "skip");
 }
 
 /** Any day as Today shows it; `date` is that day. */
 export function useDayView(date: string) {
-  return useQuery(api.views.today, useAuthed() ? { today: date } : "skip");
+  const { today } = useClock();
+  return useQuery(api.views.today, useAuthed() ? { today: date, now: today } : "skip");
 }
 
 /** Open things due on each day from start to end, and how many have no day. */
@@ -73,8 +74,9 @@ export function useSpaces() {
   return useQuery(api.views.spaces, useAuthed() ? {} : "skip");
 }
 
-export function useTaskDoc(id: Id<"tasks">) {
-  return useQuery(api.views.task, useAuthed() ? { id } : "skip");
+/** `on`: the day it's shown on, for a repeat whose time differs that day. */
+export function useTaskDoc(id: Id<"tasks">, on?: string) {
+  return useQuery(api.views.task, useAuthed() ? { id, ...(on ? { on } : {}) } : "skip");
 }
 
 export function useProfile() {
