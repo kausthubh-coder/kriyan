@@ -37,7 +37,12 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: c.bg }}>
       <SafeAreaProvider>
         <KeyboardProvider>
-          <ClerkProvider publishableKey={publishableKey as string} tokenCache={tokenCache}>
+          <ClerkProvider
+            publishableKey={publishableKey as string}
+            tokenCache={tokenCache}
+            // Kriyan draws its own sign-in, so Clerk need not fetch its component library first.
+            prefetchUI={false}
+          >
             <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
               <ThemeProvider value={navTheme}>
                 <StatusBar style="auto" />
