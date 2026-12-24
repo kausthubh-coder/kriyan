@@ -1,7 +1,7 @@
 // Kriyan's service worker: the app opens offline, and reminders arrive with the tab closed.
 // - Pages (every route is the one index.html): network first, so a deploy shows at once; the
 //   last copy when offline. The app then shows its offline notice.
-// - /_expo/static/* and /assets/*: cache first. Expo names them by content hash, so a cached
+// - /_expo/static/*, /assets/* and /fonts/*: cache first. Expo names them by content hash, so a cached
 //   file never goes stale.
 // - Clerk's script from its CDN: the cached copy, refreshed in the background. Clerk's "who is
 //   signed in" answers: from the network, the last one when offline.
@@ -45,7 +45,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (request.mode === "navigate") {
     event.respondWith(page(request));
-  } else if (url.pathname.startsWith("/_expo/static/") || url.pathname.startsWith("/assets/")) {
+  } else if (/^\/(_expo\/static|assets|fonts)\//.test(url.pathname)) {
     event.respondWith(hashed(request));
   }
 });
