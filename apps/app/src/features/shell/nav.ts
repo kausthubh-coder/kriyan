@@ -1,10 +1,9 @@
 // What the menu (phone) and the rail (desktop) list: Today and Inbox with their counts, the
 // spaces grouped under their top-level parent, then Goals and habits, Agents and Settings.
 
-import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@kriyan/convex/api";
-import { useAuthed, useInboxView, useSpaces, useTodayView, type SpaceNode } from "@/data/views";
+import { useLive, useInboxView, useSpaces, useTodayView, type SpaceNode } from "@/data/views";
 import { inboxCount } from "@/features/inbox/data";
 
 export type NavCounts = FunctionReturnType<typeof api.navigation.counts>;
@@ -46,8 +45,7 @@ export function groupSpaces(tree: SpaceNode[], counts: NavCounts | undefined): S
 }
 
 export function useNavCounts(): NavCounts | undefined {
-  const isAuthenticated = useAuthed();
-  return useQuery(api.navigation.counts, isAuthenticated ? {} : "skip");
+  return useLive(api.navigation.counts, {}, true);
 }
 
 /** What's still open on Today: due, planned without a time, and timed tasks (not classes). */

@@ -10,6 +10,7 @@ import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { claimSavedDay, hasSavedDay } from "@/data/cache";
 import { convex } from "@/data/convex";
 import { SoundSetting } from "@/features/feel/setting";
 import { inProgress, rememberSignedInHere, signedInHere } from "@/features/onboarding/draft";
@@ -59,8 +60,12 @@ export default function RootLayout() {
 
 function Gate() {
   const fonts = useAppFonts();
-  const { isLoaded, isSignedIn } = useAuth();
-  const ready = fonts && isLoaded;
+  const { isLoaded, isSignedIn, userId } = useAuth();
+  // Before anything below reads a saved answer: they may be someone else's.
+  if (isLoaded) claimSavedDay(userId ?? null);
+  // Until Clerk answers, a browser with a saved day shows it.
+  const signedIn = isLoaded ? isSignedIn === true : hasSavedDay();
+  const ready = fonts && (isLoaded || signedIn);
 
   useEffect(() => {
     if (ready) SplashScreen.hide();
@@ -77,14 +82,14 @@ function Gate() {
   // open once signed in, because its last steps come after signing in.
   const returning = signedInHere() && !inProgress();
   const signInScreen = (
-    <Stack.Protected key="sign-in" guard={!isSignedIn}>
+    <Stack.Protected key="sign-in" guard={!signedIn}>
       <Stack.Screen name="sign-in" />
     </Stack.Protected>
   );
   const onboardingScreen = <Stack.Screen key="onboarding" name="onboarding" />;
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg }, animation: "fade" }}>
-      <Stack.Protected guard={Boolean(isSignedIn)}>
+      <Stack.Protected guard={signedIn}>
         <Stack.Screen name="(app)" />
       </Stack.Protected>
       {returning ? [signInScreen, onboardingScreen] : [onboardingScreen, signInScreen]}
