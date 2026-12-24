@@ -5,6 +5,7 @@ import { useConvexAuth, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@kriyan/convex/api";
 import type { Id } from "@kriyan/convex/dataModel";
+import { useHeld } from "./hold";
 import { useClock } from "./time";
 
 export type TodayView = FunctionReturnType<typeof api.views.today>;
@@ -25,12 +26,12 @@ function useAuthed() {
 
 export function useTodayView() {
   const { today } = useClock();
-  return useQuery(api.views.today, useAuthed() ? { today } : "skip");
+  return useHeld(useQuery(api.views.today, useAuthed() ? { today } : "skip"), today);
 }
 
 /** Any day as Today shows it; `date` is that day. */
 export function useDayView(date: string) {
-  return useQuery(api.views.today, useAuthed() ? { today: date } : "skip");
+  return useHeld(useQuery(api.views.today, useAuthed() ? { today: date } : "skip"), date);
 }
 
 /** Open things due on each day from start to end, and how many have no day. */
@@ -41,13 +42,13 @@ export function useDue(start: string, end: string) {
 
 export function useWeekView(start: string) {
   const { today } = useClock();
-  return useQuery(api.views.week, useAuthed() ? { start, today } : "skip");
+  return useHeld(useQuery(api.views.week, useAuthed() ? { start, today } : "skip"), start);
 }
 
 /** The Inbox's tasks, and `older`: leftovers too old for Today's earlier window. */
 export function useInboxView() {
   const { today } = useClock();
-  return useQuery(api.views.inbox, useAuthed() ? { today } : "skip");
+  return useHeld(useQuery(api.views.inbox, useAuthed() ? { today } : "skip"), today);
 }
 
 export function useGoals() {
@@ -61,7 +62,7 @@ export function useTrashView() {
 
 export function useSpaceView(id: Id<"spaces">) {
   const { today } = useClock();
-  return useQuery(api.views.space, useAuthed() ? { id, today } : "skip");
+  return useHeld(useQuery(api.views.space, useAuthed() ? { id, today } : "skip"), id);
 }
 
 export function useProgressView() {
