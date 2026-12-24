@@ -7,7 +7,7 @@ import { useEffect } from "react";
 import { View } from "react-native";
 import { Bell, CalendarDays, Check as CheckGlyph, Repeat2 } from "lucide-react-native";
 import type { TaskView } from "@/data/views";
-import { completeTask, reopenTask, ticking } from "@/features/tasks/actions";
+import { completeTask, reopenTask, tickKey, ticking } from "@/features/tasks/actions";
 import { openTask } from "@/features/tasks/TaskRow";
 import { useIsPhone } from "@/theme/layout";
 import { c, family, hex, r, s, spaceTone } from "@/theme/tokens";
@@ -38,7 +38,7 @@ export function ListRow({
 }) {
   const height = useRowHeight();
   const phone = useIsPhone();
-  const isTicking = ticking.useValue((t) => Boolean(t[task._id]));
+  const isTicking = ticking.useValue((t) => Boolean(t[tickKey(task)]));
   const selected = selection.useValue((st) => st.taskId === task._id);
   const done = task.done || isTicking;
   const tone = spaceTone(task.color);
@@ -121,7 +121,7 @@ export function ListRow({
         accessibilityLabel={`Open ${task.title}`}
         onPress={() => {
           selection.set({ taskId: task._id });
-          openTask(task._id);
+          openTask(task);
         }}
         hoverBg={null}
         scale={false}

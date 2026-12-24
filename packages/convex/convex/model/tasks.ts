@@ -2,11 +2,31 @@
 // lives in one place: validation, repeats, reminders, completion and undo.
 
 import { ConvexError } from "convex/values";
-import { addDays, isCivilDate, todayIn } from "@kriyan/core/dates";
+import { addDays, diffDays, isCivilDate, todayIn } from "@kriyan/core/dates";
 import { formatDay } from "@kriyan/core/format";
 import { firstOccurrence, parseTask } from "@kriyan/core/parse";
-import { nextAfterDone, sameRepeat, validateRepeat, type Repeat } from "@kriyan/core/repeat";
+import {
+  closeOccurrence,
+  MAX_EXCEPTIONS,
+  moveEarliest,
+  moveOccurrence,
+  occurrenceOn,
+  openOccurrences,
+  sameRepeat,
+  seriesOf,
+  seriesUndo,
+  startAgain,
+  timeOn,
+  undoSeries,
+  validateRepeat,
+  withinLimit,
+  withoutOwnTimes,
+  type Repeat,
+  type Series,
+  type SeriesUndo,
+} from "@kriyan/core/repeat";
 import { validateReminder, type Reminder } from "@kriyan/core/reminders";
+import { staysOnItsDay } from "@kriyan/core/today";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { getProfile, owned } from "./owner";
@@ -183,17 +203,31 @@ export async function createTask(
   return id;
 }
 
+/**
+ * The today a sentence was typed on. The device's own wins, because the profile's time zone may
+ * be another device's; one more than a day out is a wrong clock or a long-delayed save.
+ */
+function typedOn(today: string | undefined, timeZone: string): string {
+  const here = todayIn(timeZone);
+  if (today === undefined) return here;
+  if (!isCivilDate(today)) throw new ConvexError("Send today as YYYY-MM-DD.");
+  return Math.abs(diffDays(today, here)) <= 1 ? today : here;
+}
+
 /** Quick add: one sentence becomes a task, creating the #space if it doesn't exist yet. */
 export async function addFromText(
   ctx: MutationCtx,
   ownerId: string,
   text: string,
-  options: { source: "app" | "agent"; defaults?: Partial<TaskFields>; addedBy?: string } = {
-    source: "app",
-  },
+  options: {
+    source: "app" | "agent";
+    defaults?: Partial<TaskFields>;
+    addedBy?: string;
+    today?: string;
+  } = { source: "app" },
 ): Promise<Id<"tasks">> {
   const profile = await getProfile(ctx, ownerId);
-  const parsed = parseTask(text, todayIn(profile.timeZone));
+  const parsed = parseTask(text, typedOn(options.today, profile.timeZone));
   const spaceId = parsed.spaceName
     ? await resolveSpacePath(ctx, ownerId, parsed.spaceName)
     : options.defaults?.spaceId;
@@ -216,12 +250,52 @@ export async function addFromText(
   );
 }
 
+/** What a task stores of its series. `undefined` clears a field. */
+function daysOf(series: Series, today: string): Pick<Doc<"tasks">, "date" | "repeatFrom" | "exceptions"> {
+  const kept = withinLimit(series, today);
+  if (!kept)
+    throw new ConvexError(
+      `A repeat can have up to ${MAX_EXCEPTIONS} changed days. Change the repeat instead.`,
+    );
+  return { date: kept.date, repeatFrom: kept.repeatFrom, exceptions: kept.exceptions };
+}
+
+/** What put a repeat's days where they are now, for Undo; undefined when the rule itself changed. */
+export function undoOf(was: Doc<"tasks">, now: Doc<"tasks">): SeriesUndo | undefined {
+  const [before, after] = [seriesOf(was), seriesOf(now)];
+  if (!before || !after || !sameRepeat(before.repeat, after.repeat)) return undefined;
+  return seriesUndo(before, after);
+}
+
+/** Takes back one change to a repeat's days, and leaves what changed since. */
+export async function undoDays(
+  ctx: MutationCtx,
+  ownerId: string,
+  id: Id<"tasks">,
+  undo: SeriesUndo,
+): Promise<void> {
+  const task = owned(await ctx.db.get(id), ownerId, "task");
+  const series = seriesOf(task);
+  if (!series) return;
+  const dates = [undo.from, undo.until, ...undo.was.flatMap((w) => [w.on, w.exception?.to ?? w.on])];
+  if (!dates.every(isCivilDate)) throw new ConvexError("Those aren't the days this task was on.");
+  const today = todayIn((await getProfile(ctx, ownerId)).timeZone);
+  await ctx.db.patch(id, daysOf(undoSeries(series, undo), today));
+  await scheduleReminders(ctx, id);
+}
+
+/**
+ * Changes a task's fields. On a repeating task a new date moves one occurrence: the one on `on`,
+ * the day the person was looking at, or the earliest open one without it. A time sent with that
+ * move, or with `oneDay`, is that day's alone; otherwise a time is the whole series'.
+ */
 export async function updateTask(
   ctx: MutationCtx,
   ownerId: string,
   id: Id<"tasks">,
   patch: TaskPatch,
-): Promise<void> {
+  { on, oneDay = on !== undefined }: { on?: string; oneDay?: boolean } = {},
+): Promise<SeriesUndo | undefined> {
   const task = owned(await ctx.db.get(id), ownerId, "task");
   const set: Partial<TaskFields> = {};
   for (const [k, v] of Object.entries(patch))
@@ -250,13 +324,58 @@ export async function updateTask(
   const repeat = patch.repeat === null ? undefined : (patch.repeat ?? task.repeat);
   const date = patch.date === null ? undefined : (patch.date ?? task.date);
   if (repeat && !date) throw new ConvexError("A repeating task needs a date.");
-  // A new rule starts on the task's date. Moving a repeating task moves only this occurrence,
-  // and saving the same rule again changes nothing: the anchor stays, so the next one still
-  // lands on its usual day and "6 times" keeps counting from the start.
+  // A new rule starts on the task's date, with no changed days. Saving the same rule again changes
+  // nothing: the anchor stays, so the next one still lands on its usual day and "6 times" keeps
+  // counting from the start.
   const newRule = patch.repeat !== undefined && !sameRepeat(patch.repeat ?? undefined, task.repeat);
   if (newRule || (repeat && !task.repeatFirst)) next.repeatFirst = repeat ? date : undefined;
+  const series = seriesOf(task);
+  if (newRule) {
+    next.repeatFrom = undefined;
+    next.exceptions = undefined;
+    // What's left of a stopped repeat is the one day it's on, at that day's time.
+    if (!repeat && patch.time === undefined) next.time = timeOn(task, task.date);
+  } else if (series) {
+    const today = todayIn((await getProfile(ctx, ownerId)).timeZone);
+    let days = series;
+    let time = patch.time;
+    if (patch.date) {
+      const own = oneDay || patch.date !== task.date ? time : undefined;
+      if (own !== undefined) {
+        delete next.time;
+        time = undefined;
+      }
+      days = moveDay(task, days, on, patch.date, own, today);
+    }
+    if (time !== undefined) days = withoutOwnTimes(days);
+    Object.assign(next, daysOf(days, today));
+  }
   await ctx.db.patch(id, next);
   await scheduleReminders(ctx, id);
+  return undoOf(task, { ...task, ...next });
+}
+
+function moveDay(
+  task: Doc<"tasks">,
+  series: Series,
+  on: string | undefined,
+  to: string,
+  time: number | null | undefined,
+  today: string,
+): Series {
+  if (on === undefined) return moveEarliest(series, to, time);
+  const seen = isCivilDate(on) ? occurrenceOn(series, on) : null;
+  if (!seen)
+    throw new ConvexError(
+      `${task.title} isn't on ${isCivilDate(on) ? formatDay(on, today) : on} any more, so it wasn't moved.`,
+    );
+  return moveOccurrence(series, seen.on, to, time);
+}
+
+/** The next open day after `date`, or the earliest one left. "After done" has just one. */
+function nextOpen(left: Series, date: string): string {
+  if (!left.repeat.fromCompletion) for (const o of openOccurrences(left, addDays(date, 1))) return o.date;
+  return left.date;
 }
 
 export interface Completion {
@@ -270,8 +389,9 @@ export interface Completion {
 
 /**
  * Ticks a task off. A repeating task moves to its next date; it finishes when the repeat ends.
- * `at` is the date the caller saw it on; when it no longer matches, the tick was a retry or a
- * second tap, and ticking again would skip a repeat's next occurrence, so it's refused.
+ * `at` is the date the caller saw it on, and that day's occurrence is the one ticked. When nothing
+ * is open there, the tick was a retry or a second tap, and ticking again would skip a repeat's next
+ * occurrence, so it's refused.
  */
 export async function completeTask(
   ctx: MutationCtx,
@@ -283,13 +403,16 @@ export async function completeTask(
   if (task.doneAt !== undefined) throw new ConvexError("That task is already done.");
   const profile = await getProfile(ctx, ownerId);
   const today = todayIn(profile.timeZone);
-  if (at !== undefined && at !== (task.date ?? null))
+  const series = seriesOf(task);
+  const seen =
+    series && (at === undefined || isCivilDate(at ?? "")) ? occurrenceOn(series, at ?? series.date) : null;
+  if (at !== undefined && at !== (task.date ?? null) && !seen)
     throw new ConvexError(
       task.date
         ? `That task is on ${formatDay(task.date, today)} now, so it wasn't ticked off again.`
         : "That task moved to the Inbox, so it wasn't ticked off.",
     );
-  const date = task.date ?? today;
+  const date = seen?.date ?? task.date ?? today;
   const completionId = await ctx.db.insert("completions", {
     ownerId,
     taskId: id,
@@ -307,39 +430,56 @@ export async function completeTask(
           .withIndex("by_taskId_and_date", (q) => q.eq("taskId", id))
           .take(1000)
       ).length
-    : undefined;
-  const next = task.repeat
-    ? nextAfterDone(task.repeat, task.repeatFirst ?? date, date, today, timesDone)
-    : null;
-  if (next) await ctx.db.patch(id, { date: next });
+    : 1;
+  const left = series && seen ? closeOccurrence(series, seen.on, today, timesDone) : null;
+  if (left) await ctx.db.patch(id, daysOf(left, today));
   else await ctx.db.patch(id, { doneAt: Date.now() });
+  const time = timeOn(task, date);
+  const undo = left ? undoOf(task, (await ctx.db.get(id))!) : undefined;
+  if (undo || time !== task.time)
+    await ctx.db.patch(completionId, {
+      ...(undo ? { undo } : {}),
+      ...(time !== task.time ? { time: time ?? null } : {}),
+    });
+  const next = left ? nextOpen(left, date) : null;
   await countTowardsGoal(ctx, task, 1);
   await scheduleReminders(ctx, id);
-  return { date: task.date ?? null, completionId, finished: !next, next };
+  return { date: seen?.date ?? task.date ?? null, completionId, finished: !next, next };
 }
 
 /**
- * Skips one occurrence of a repeating task without counting it as done: the task moves to its
- * next date by its rule. Review's "Let it go" uses this for repeats, where deleting would end
- * the whole series. Returns the date it was on, for Undo (a move back).
+ * Skips one occurrence of a repeating task without counting it as done: the one on `on`, the day
+ * the person was looking at, or the earliest open one. Review's "Let it go" uses this for repeats,
+ * where deleting would end the whole series. Returns the date it was on, and what Undo takes.
  */
 export async function skipOccurrence(
   ctx: MutationCtx,
   ownerId: string,
   id: Id<"tasks">,
-): Promise<{ date: string | null; next: string | null }> {
+  on?: string | null,
+): Promise<{ date: string | null; next: string | null; undo?: SeriesUndo }> {
   const task = owned(await ctx.db.get(id), ownerId, "task");
   if (!task.repeat) throw new ConvexError("Only a repeating task has an occurrence to skip.");
   const profile = await getProfile(ctx, ownerId);
   const today = todayIn(profile.timeZone);
-  const date = task.date ?? today;
-  const next = nextAfterDone(task.repeat, task.repeatFirst ?? date, date, today);
+  const series = seriesOf(task);
+  const seen =
+    series && (on === undefined || isCivilDate(on ?? "")) ? occurrenceOn(series, on ?? series.date) : null;
+  // Like a tick: a retried call must not skip the next occurrence too.
+  if (!series || !seen)
+    throw new ConvexError(
+      task.date
+        ? `That task is on ${formatDay(task.date, today)} now, so nothing was skipped.`
+        : "That task has no date now, so nothing was skipped.",
+    );
+  const left = closeOccurrence(series, seen.on, today);
   // The last occurrence of a repeat that has ended: there's nothing after it, so it goes to
   // Recently deleted, where Undo (restore) can bring it back.
-  if (next) await ctx.db.patch(id, { date: next });
+  if (left) await ctx.db.patch(id, daysOf(left, today));
   else await ctx.db.patch(id, { deletedAt: Date.now() });
   await scheduleReminders(ctx, id);
-  return { date: task.date ?? null, next };
+  const undo = left ? undoOf(task, (await ctx.db.get(id))!) : undefined;
+  return { date: seen.date, next: left ? nextOpen(left, seen.date) : null, ...(undo ? { undo } : {}) };
 }
 
 /** Undoes `completeTask`. Undoing twice (a double tap) changes nothing the second time. */
@@ -356,7 +496,16 @@ export async function undoComplete(
   if (completion.date !== null && completion.date !== row.date)
     throw new ConvexError("That isn't the date this task was done on.");
   await ctx.db.delete(row._id);
-  await ctx.db.patch(id, { doneAt: undefined, date: completion.date ?? undefined });
+  const series = completion.date === null ? null : seriesOf(task);
+  // The tick that finished a repeat left its days alone, so only the finish is undone.
+  const back = !series
+    ? { date: completion.date ?? undefined }
+    : row.undo
+      ? daysOf(undoSeries(series, row.undo), todayIn((await getProfile(ctx, ownerId)).timeZone))
+      : task.doneAt !== undefined
+        ? {}
+        : daysOf(startAgain(series, row.date), row.date);
+  await ctx.db.patch(id, { doneAt: undefined, ...back });
   await countTowardsGoal(ctx, task, -1);
   await scheduleReminders(ctx, id);
 }
@@ -403,19 +552,28 @@ export async function restoreTask(ctx: MutationCtx, ownerId: string, id: Id<"tas
   await scheduleReminders(ctx, id);
 }
 
-/** Moves tasks to a day (and optionally a time). Moving a repeating task moves only this occurrence. */
+/**
+ * Moves tasks to a day (and optionally a time). Moving a repeating task moves only one occurrence:
+ * the one on `on`, or the earliest open one. Returns what Undo takes for each repeating task.
+ */
 export async function moveTasks(
   ctx: MutationCtx,
   ownerId: string,
   ids: Id<"tasks">[],
-  to: { date: string | null; time?: number | null },
-): Promise<void> {
+  to: { date: string | null; time?: number | null; on?: string },
+): Promise<{ _id: Id<"tasks">; undo: SeriesUndo }[]> {
+  const undos: { _id: Id<"tasks">; undo: SeriesUndo }[] = [];
   for (const id of ids) {
-    await updateTask(ctx, ownerId, id, {
-      date: to.date,
-      ...(to.time !== undefined ? { time: to.time } : {}),
-    });
+    const undo = await updateTask(
+      ctx,
+      ownerId,
+      id,
+      { date: to.date, ...(to.time !== undefined ? { time: to.time } : {}) },
+      { ...(to.on !== undefined ? { on: to.on } : {}), oneDay: true },
+    );
+    if (undo) undos.push({ _id: id, undo });
   }
+  return undos;
 }
 
 /** Where a task was before a move, so the move can be undone. */
@@ -424,11 +582,13 @@ export interface Placement {
   title: string;
   date: string | null;
   time: number | null;
+  /** For a repeating task: what `undoDays` takes. */
+  undo?: SeriesUndo;
 }
 
 /**
- * Closes the day: what's still open today moves to tomorrow, keeping its time. Events stay
- * (you attended them or you didn't) and so do an agent's proposals, which wait for a yes.
+ * Closes the day: what's still open today moves to tomorrow, keeping its time. Events and
+ * birthdays stay (see staysOnItsDay) and so do an agent's proposals, which wait for a yes.
  */
 export async function closeDay(ctx: MutationCtx, ownerId: string, today: string): Promise<Placement[]> {
   if (!isCivilDate(today)) throw new ConvexError("Send today as YYYY-MM-DD.");
@@ -438,15 +598,20 @@ export async function closeDay(ctx: MutationCtx, ownerId: string, today: string)
       .withIndex("by_owner_and_date", (q) => q.eq("ownerId", ownerId).eq("date", today))
       .take(500)
   ).filter(
-    (t) => t.deletedAt === undefined && t.doneAt === undefined && !t.event && t.proposedBy === undefined,
+    (t) =>
+      t.deletedAt === undefined && t.doneAt === undefined && !staysOnItsDay(t) && t.proposedBy === undefined,
   );
-  await moveTasks(
+  const undos = await moveTasks(
     ctx,
     ownerId,
     left.map((t) => t._id),
-    { date: addDays(today, 1) },
+    { date: addDays(today, 1), on: today },
   );
-  return left.map((t) => ({ _id: t._id, title: t.title, date: t.date ?? null, time: t.time ?? null }));
+  return left.map((t) => {
+    const undo = undos.find((u) => u._id === t._id)?.undo;
+    const time = timeOn(t, t.date) ?? null;
+    return { _id: t._id, title: t.title, date: t.date ?? null, time, ...(undo ? { undo } : {}) };
+  });
 }
 
 /** Accepts or discards an agent's proposed tasks. */

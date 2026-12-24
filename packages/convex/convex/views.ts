@@ -1,6 +1,7 @@
 // Queries for the app's screens. Each takes the person's today, since queries can't read the clock.
 
 import { v } from "convex/values";
+import { timeOn } from "@kriyan/core/repeat";
 import { query } from "./_generated/server";
 import { requireOwner } from "./model/owner";
 import { listSpaces, spaceTree } from "./model/spaces";
@@ -8,8 +9,9 @@ import * as Focus from "./model/focus";
 import * as Views from "./model/views";
 
 export const today = query({
-  args: { today: v.string() },
-  handler: async (ctx, { today }) => Views.todayView(ctx, await requireOwner(ctx), today),
+  // `today`: the day to show. `now`: the person's today, so a repeat's earlier days can be ticked.
+  args: { today: v.string(), now: v.optional(v.string()) },
+  handler: async (ctx, { today, now }) => Views.todayView(ctx, await requireOwner(ctx), today, now),
 });
 
 export const week = query({
@@ -63,8 +65,9 @@ export const spaces = query({
 export const task = query({
   // A string, not v.id: the id comes from a link, and a mistyped link should read as "not
   // found" (null), not throw a validator error into the screen.
-  args: { id: v.string() },
-  handler: async (ctx, { id: raw }) => {
+  // `on`: the day it's shown on, for a repeat whose time differs that day.
+  args: { id: v.string(), on: v.optional(v.string()) },
+  handler: async (ctx, { id: raw, on }) => {
     const ownerId = await requireOwner(ctx);
     const id = ctx.db.normalizeId("tasks", raw);
     if (!id) return null;
@@ -79,6 +82,7 @@ export const task = query({
       test && test.ownerId === ownerId && test.deletedAt === undefined
         ? { title: test.title, date: test.date ?? null }
         : null;
-    return { ...task, spacePath: space?.path ?? null, color: space?.color ?? null, tracked, prepTest };
+    const time = timeOn(task, on ?? task.date);
+    return { ...task, time, spacePath: space?.path ?? null, color: space?.color ?? null, tracked, prepTest };
   },
 });

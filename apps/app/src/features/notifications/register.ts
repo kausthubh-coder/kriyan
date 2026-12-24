@@ -17,7 +17,7 @@ import { useConvexAuth } from "convex/react";
 import { api } from "@kriyan/convex/api";
 import { addDays, startOfWeek, todayIn } from "@kriyan/core/dates";
 import { reminderBody } from "@kriyan/core/format";
-import { reminderInstants } from "@kriyan/core/reminders";
+import { reminderAnchor, reminderInstants } from "@kriyan/core/reminders";
 import { convex } from "@/data/convex";
 import { createStore } from "@/data/store";
 import { useClock } from "@/data/time";
@@ -134,25 +134,24 @@ function useLocalReminders() {
     const horizon = addDays(today, 7);
     const tasks: TaskView[] = [...thisWeek.days, ...nextWeek.days]
       .filter((d) => d.date >= today && d.date <= horizon)
-      .flatMap((d) => [...d.scheduled, ...d.anytime])
-      .filter((t) => !t.done && !t.proposedBy && t.reminders.length > 0 && t.date);
+      // One that's only due has no day to be listed on: it rings before its deadline.
+      .flatMap((d) => [...d.scheduled, ...d.anytime, ...d.deadlines.filter((t) => !t.date)])
+      .filter((t) => !t.done && !t.proposedBy && t.reminders.length > 0);
     let cancelled = false;
     void (async () => {
       await cancelLocalReminders();
       const now = Date.now();
       for (const t of tasks) {
         if (cancelled) return;
-        for (const at of reminderInstants(
-          { date: t.date as string, time: t.time ?? undefined },
-          t.reminders,
-          timeZone,
-        )) {
+        const anchor = reminderAnchor(t);
+        if (!anchor) continue;
+        for (const at of reminderInstants(anchor, t.reminders, timeZone)) {
           if (at <= now) continue;
           await Notifications.scheduleNotificationAsync({
-            identifier: `${LOCAL_PREFIX}${t._id}-${t.date}-${at}`,
+            identifier: `${LOCAL_PREFIX}${t._id}-${anchor.date}-${at}`,
             content: {
               title: t.title,
-              body: reminderBody({ date: t.date as string, time: t.time }, todayIn(timeZone, at)),
+              body: reminderBody(anchor, todayIn(timeZone, at)),
               data: { taskId: t._id },
             },
             trigger: {

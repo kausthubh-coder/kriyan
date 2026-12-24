@@ -33,6 +33,7 @@ import {
   reopenTask,
   settleProposal,
   skipTask,
+  tickKey,
   ticking,
 } from "@/features/tasks/actions";
 import { useSaveSteps } from "@/features/tasks/steps";
@@ -46,6 +47,7 @@ import { showToast } from "@/ui/toast";
 import { GOALS_ROUTE, removeRoutine, tickRoutineAll, tickRoutinePart } from "./links";
 import { spaceName, type HabitView, type PrepFor, type RoutineView } from "./model";
 import { Facts, InfoCard, Kicker, LenChip, SpaceBox, T, Tiles, WideButton, type TileSpec } from "./parts";
+import { taskIdOf } from "./useDay";
 
 const relDay = (date: string, today: string) => {
   const k = diffDays(date, today);
@@ -76,7 +78,7 @@ export function ItemCard({
   /** The desktop panel: two columns of shorter tiles. */
   panel?: boolean;
 }) {
-  const task = useTaskDoc(id as Id<"tasks">);
+  const task = useTaskDoc(id as Id<"tasks">, day);
   const { today, now } = useClock();
   if (task === undefined) return <View style={{ height: 240 }} aria-busy />;
   if (task === null)
@@ -119,7 +121,7 @@ function TaskCardBody({
   onEdit: () => void;
   panel?: boolean;
 }) {
-  const isTicking = ticking.useValue((t) => Boolean(t[task._id]));
+  const isTicking = ticking.useValue((t) => Boolean(t[tickKey({ _id: task._id, date: day })]));
   const done = task.doneAt !== undefined || isTicking;
   const name = spaceName(task.spacePath);
   const tone = spaceTone(task.color);
@@ -176,8 +178,10 @@ function TaskCardBody({
           : "No day yet";
   }
 
-  const target = !task.date || task.date < today ? today : addDays(day, 1);
-  const placement = { _id: task._id, title: task.title, date: task.date ?? null, time: task.time ?? null };
+  // The card is about the day it was opened on: for a repeat, that one and no other.
+  const date = task.repeat ? day : (task.date ?? null);
+  const target = !date || date < today ? today : addDays(day, 1);
+  const placement = { _id: task._id, title: task.title, date, time: task.time ?? null };
   let tiles: TileSpec[];
   let columns = 4;
   if (task.proposedBy) {
@@ -205,10 +209,7 @@ function TaskCardBody({
             {
               label: "Skip once",
               icon: ArrowRight,
-              onPress: () => (
-                onClose(),
-                void skipTask({ _id: task._id, title: task.title, time: task.time ?? null })
-              ),
+              onPress: () => (onClose(), void skipTask(placement)),
             },
           ]
         : []),
@@ -705,7 +706,7 @@ export function FillCard({
               onClose();
               void fillTask(
                 {
-                  _id: choice.id as Id<"tasks">,
+                  _id: taskIdOf(choice.id),
                   title: choice.title,
                   date: choice.date,
                   time: choice.time,

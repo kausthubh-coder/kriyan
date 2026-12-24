@@ -4,7 +4,7 @@
 import { ConvexError } from "convex/values";
 import { addDays, diffDays, isCivilDate, weekday, type CivilDate } from "@kriyan/core/dates";
 import { describeRepeat } from "@kriyan/core/format";
-import { occurrencesBetween } from "@kriyan/core/repeat";
+import { openOccurrences, seriesOf, timeOn } from "@kriyan/core/repeat";
 import type { SpaceColor } from "@kriyan/core/tokens";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
@@ -38,7 +38,7 @@ export interface TaskView {
   event: boolean;
   goalId: Id<"goals"> | null;
   done: boolean;
-  /** True for future occurrences of a repeat, which can't be ticked off yet. */
+  /** True for future occurrences of a repeat after the earliest open one, which can't be ticked off yet. */
   projected: boolean;
   proposedBy: string | null;
   /** The agent that added it, for the row's "from Codex". */
@@ -57,6 +57,8 @@ export interface TaskRefs {
   /** By the study session's id: the task it prepares for. */
   preps: Map<string, { title: string; date: CivilDate | null }>;
   today: CivilDate;
+  /** The person's today, or undefined when `today` is only the day being read. */
+  now?: CivilDate | undefined;
 }
 
 /** The spaces and study sessions' tests a list of task views needs. */
@@ -73,11 +75,17 @@ export async function taskRefs(ctx: QueryCtx, ownerId: string, today: CivilDate)
     if (test && test.ownerId === ownerId && live(test))
       preps.set(s._id, { title: test.title, date: test.date ?? null });
   }
-  const refs: TaskRefs = { spaces: map, preps, today };
+  const refs: TaskRefs = { spaces: map, preps, today, now: today };
   return { tree, map, refs };
 }
 
-function view(task: Doc<"tasks">, refs: TaskRefs, at?: CivilDate, done = false): TaskView {
+function view(
+  task: Doc<"tasks">,
+  refs: TaskRefs,
+  at?: CivilDate,
+  /** The tick of that day, when it's done. */
+  tick?: Doc<"completions">,
+): TaskView {
   const space = task.spaceId ? refs.spaces.get(task.spaceId) : undefined;
   const date = at ?? task.date ?? null;
   const prep = refs.preps.get(task._id);
@@ -88,7 +96,7 @@ function view(task: Doc<"tasks">, refs: TaskRefs, at?: CivilDate, done = false):
     color: space?.color ?? null,
     spacePath: space?.path ?? null,
     date,
-    time: task.time ?? null,
+    time: (tick?.time !== undefined ? tick.time : timeOn(task, date ?? undefined)) ?? null,
     length: task.length ?? null,
     deadline: task.deadline ?? null,
     dueTime: task.dueTime ?? null,
@@ -102,8 +110,8 @@ function view(task: Doc<"tasks">, refs: TaskRefs, at?: CivilDate, done = false):
     steps: task.steps ?? [],
     event: task.event,
     goalId: task.goalId ?? null,
-    done: done || task.doneAt !== undefined,
-    projected: Boolean(at && task.date && at > task.date),
+    done: tick !== undefined || task.doneAt !== undefined,
+    projected: Boolean(at && task.date && at > task.date && (refs.now === undefined || at > refs.now)),
     proposedBy: task.proposedBy ?? null,
     addedBy: task.addedBy ?? null,
     externalId: task.externalId ?? null,
@@ -151,7 +159,7 @@ export function taskRow(task: Doc<"tasks">, spaces: Map<string, SpaceNode>): Tas
     spaceId: task.spaceId ?? null,
     spacePath: space?.path ?? null,
     date: task.date ?? null,
-    time: task.time ?? null,
+    time: timeOn(task, task.date) ?? null,
     length: task.length ?? null,
     deadline: task.deadline ?? null,
     dueTime: task.dueTime ?? null,
@@ -221,12 +229,10 @@ async function plan(ctx: QueryCtx, ownerId: string, from: CivilDate, to: CivilDa
   for (const t of await datedBetween(ctx, ownerId, from, to)) if (!t.repeat) push(t.date!, view(t, refs));
   for (const t of await repeating(ctx, ownerId)) {
     if (!t.date || t.date > to) continue;
-    // The pending date shows even when it was moved off the rule's usual days; later
-    // occurrences follow the rule. Earlier ones are either done or "from earlier".
-    if (t.date >= from) push(t.date, view(t, refs, t.date));
-    const after = t.date >= from ? t.date : from;
-    for (const d of occurrencesBetween(t.repeat!, t.repeatFirst ?? t.date, after, to)) {
-      if (d > t.date) push(d, view(t, refs, d));
+    // Every open occurrence on its own day. Earlier ones are either done or "from earlier".
+    for (const { date } of openOccurrences(seriesOf(t)!, from)) {
+      if (date > to) break;
+      push(date, view(t, refs, date));
     }
   }
   // Repeats done in the range show as done on their own day, however late they were ticked.
@@ -239,7 +245,7 @@ async function plan(ctx: QueryCtx, ownerId: string, from: CivilDate, to: CivilDa
     if (!tasks.has(c.taskId)) tasks.set(c.taskId, await ctx.db.get(c.taskId));
     const task = tasks.get(c.taskId);
     if (!task || !live(task) || !task.repeat) continue;
-    push(c.date, view(task, refs, c.date, true));
+    push(c.date, view(task, refs, c.date, c));
   }
   const sort = (a: TaskView, b: TaskView) =>
     (a.time ?? 1e9) - (b.time ?? 1e9) || a.title.localeCompare(b.title);
@@ -339,11 +345,14 @@ async function leftovers(ctx: QueryCtx, ownerId: string, today: CivilDate) {
   }));
 }
 
-export async function todayView(ctx: QueryCtx, ownerId: string, today: CivilDate) {
+/** `today` is the day to read; `now` is the person's today, when the caller says it. */
+export async function todayView(ctx: QueryCtx, ownerId: string, today: CivilDate, now?: CivilDate) {
   civil(today, "date");
+  if (now !== undefined) civil(now, "date");
   const profile = await getProfile(ctx, ownerId);
   const prefs = todayPrefs(profile);
-  const { map, tree, refs } = await taskRefs(ctx, ownerId, today);
+  const { map, tree, refs: shared } = await taskRefs(ctx, ownerId, today);
+  const refs = { ...shared, now };
   const day = (await plan(ctx, ownerId, today, today, refs)).get(today) ?? [];
   const earlier: EarlierView[] = (await leftovers(ctx, ownerId, today))
     .filter((l) => inEarlierWindow(l.ageDays, prefs.earlierWindow))
@@ -548,7 +557,7 @@ export async function trashView(ctx: QueryCtx, ownerId: string) {
       title: t.title,
       deletedAt: t.deletedAt ?? 0,
       date: t.date ?? null,
-      time: t.time ?? null,
+      time: timeOn(t, t.date) ?? null,
       repeatText: t.repeat ? describeRepeat(t.repeat, t.repeatFirst ?? t.date ?? "1970-01-01") : null,
       color: space?.color ?? null,
       spacePath: space?.path ?? null,
@@ -626,6 +635,7 @@ export async function spaceView(ctx: QueryCtx, ownerId: string, spaceId: Id<"spa
   ).filter((g) => g.spaceId === spaceId && g.archivedAt === undefined);
   const dated = tasks
     .filter((t) => t.date)
+    .map((t) => view(t, refs))
     .sort((a, b) => a.date!.localeCompare(b.date!) || (a.time ?? 1e9) - (b.time ?? 1e9));
   return {
     space: {
@@ -637,7 +647,7 @@ export async function spaceView(ctx: QueryCtx, ownerId: string, spaceId: Id<"spa
       parentId: space.parentId ?? null,
     },
     breadcrumb: ancestors(spaceId, map),
-    next: dated.map((t) => view(t, refs)),
+    next: dated,
     later: tasks.filter((t) => !t.date).map((t) => view(t, refs)),
     children: childCounts,
     goals: await goalViews(ctx, ownerId, goals, today),

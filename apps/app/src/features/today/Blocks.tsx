@@ -30,7 +30,7 @@ import {
 import { useSpaceView, type TaskView } from "@/data/views";
 import { selection } from "@/features/shell/context";
 import { rowRegistry } from "@/features/shell/rows";
-import { completeTask, reopenTask, ticking } from "@/features/tasks/actions";
+import { completeTask, reopenTask, tickKey, ticking } from "@/features/tasks/actions";
 import { useIsPhone } from "@/theme/layout";
 import { c, family, hex, r, s, spaceTone } from "@/theme/tokens";
 import { Icon } from "@/ui/Icon";
@@ -176,19 +176,19 @@ function Row({ hour, children }: { hour: string; children: ReactNode }) {
   );
 }
 
-function useRegister(task: TaskView | null) {
+function useRegister(key: string, task: TaskView | null) {
   useEffect(() => {
     if (!task) return;
-    rowRegistry.set(task._id, task);
+    rowRegistry.set(key, task);
     return () => {
-      rowRegistry.delete(task._id);
+      rowRegistry.delete(key);
     };
-  }, [task]);
+  }, [key, task]);
 }
 
 /** A task's checkbox: ticks it with Undo, or takes the tick back. */
 function TaskBox({ task, size = 20 }: { task: TaskView; size?: number }) {
-  const isTicking = ticking.useValue((t) => Boolean(t[task._id]));
+  const isTicking = ticking.useValue((t) => Boolean(t[tickKey(task)]));
   const done = task.done || isTicking;
   return (
     <SpaceBox
@@ -221,8 +221,8 @@ const Block = memo(function Block({
 }) {
   const task = src?.type === "task" ? src.task : null;
   const routine = src?.type === "routine" ? src.routine : null;
-  useRegister(task);
-  const isTicking = ticking.useValue((t) => Boolean(task && t[task._id]));
+  useRegister(item.id, task);
+  const isTicking = ticking.useValue((t) => Boolean(task && t[tickKey(task)]));
   const color = task?.color ?? routine?.color ?? null;
   const tone = spaceTone(color);
   const length = item.length ?? 0;
@@ -373,7 +373,7 @@ function InClass({ tasks, color }: { tasks: TaskView[]; color: TaskView["color"]
 }
 
 function InClassChip({ task, color }: { task: TaskView; color: TaskView["color"] }) {
-  const isTicking = ticking.useValue((t) => Boolean(t[task._id]));
+  const isTicking = ticking.useValue((t) => Boolean(t[tickKey(task)]));
   const done = task.done || isTicking;
   return (
     <MiniChip
@@ -486,7 +486,7 @@ function ThinItem({
   selected: boolean;
 }) {
   const task = src?.type === "task" ? src.task : null;
-  useRegister(task);
+  useRegister(item.id, task);
   const past = day.now !== null && (item.time ?? 0) < day.now;
   const label =
     item.spaceName && day.settings.showSpace && showsSpaceName(item.title, item.spaceName)

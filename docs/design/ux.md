@@ -36,7 +36,7 @@ If a screen does not help answer one of these, it does not belong in the main na
 
 Capture never asks a question. Anything without a space or date goes to the Inbox, and the Inbox is emptied while planning, not while capturing.
 
-Planning is optional. Today works without it. "Plan today" is a 60-second sheet (carry over leftovers, pull from the Inbox, check the time fits) and "Close the day" is one tap that moves what is left. Neither ever blocks the app: planners that make the ritual a gate are the ones people abandon.
+Planning is optional. Today works without it. "Plan today" is a 60-second sheet (carry over leftovers, pull from the Inbox, check the time fits) and "Close the day" is one tap that moves what is left; events and yearly dates such as birthdays stay on their day. Neither ever blocks the app: planners that make the ritual a gate are the ones people abandon.
 
 ## 4. Information architecture
 
@@ -115,7 +115,7 @@ The typed grammar is the same in quick add, the CLI and MCP, and lives once in `
 
 ### Reminders
 
-A task can have any number. Timed tasks get the person's default reminder (10 minutes before unless they change it); untimed tasks get a separate default (09:00 on the day). Each reminder is either relative ("10 min before", "1 day before at 20:00") or absolute ("Fri 16 Oct at 09:00"). Relative reminders follow the task when it moves. One tap adds the common ones; custom is a second step. The task row shows a bell with the count.
+A task can have any number. Timed tasks get the person's default reminder (10 minutes before unless they change it); untimed tasks get a separate default (09:00 on the day). Each reminder is either relative ("10 min before", "1 day before at 20:00") or absolute ("Fri 16 Oct at 09:00"). Relative reminders follow the task when it moves. A task with a due date and no day counts them back from when it's due (09:00 with no due time) and stays without a day; the notification says "Due tomorrow, 17:00". One tap adds the common ones; custom is a second step. The task row shows a bell with the count.
 
 ### Goals and habits
 
@@ -153,7 +153,7 @@ Every gesture has a visible twin: swipe right to complete has a checkbox, swipe 
 - **First use:** says what goes here and offers one action ("Add your first task").
 - **No results:** echoes the query and offers to clear the filter.
 - **Cleared:** "Nothing left today." with a check, and no button.
-- **Offline:** a quiet banner; edits queue and sync.
+- **Offline:** a quiet banner; edits wait in the open app and sync when it's back. Closing the page on unsent edits asks first.
 - **Error:** says what happened and what to do.
 
 ## 8. Keyboard

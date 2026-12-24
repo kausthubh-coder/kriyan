@@ -8,6 +8,7 @@ import {
   nextGap,
   rowFact,
   showsSpaceName,
+  staysOnItsDay,
   timeline,
   type DayItem,
 } from "./today.ts";
@@ -211,4 +212,11 @@ describe("daySentence", () => {
       .join("");
     expect(text).toBe("Good evening. Nothing planned today. The rest of the day is yours.");
   });
+});
+
+test("events and yearly dates stay on their day when it closes; tasks and other repeats move", () => {
+  expect(staysOnItsDay({ event: true })).toBe(true);
+  expect(staysOnItsDay({ event: false, repeat: { freq: "year", interval: 1 } })).toBe(true);
+  expect(staysOnItsDay({ event: false, repeat: { freq: "week", interval: 1 } })).toBe(false);
+  expect(staysOnItsDay({ event: false, repeat: null })).toBe(false);
 });

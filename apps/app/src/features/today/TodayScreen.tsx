@@ -19,6 +19,7 @@ import { useDue } from "@/data/views";
 import { quickAddTarget, selection } from "@/features/shell/context";
 import { checkHabit, completeTask, fillTask } from "@/features/tasks/actions";
 import { QuickAdd, whenWords, type QuickAddHandle } from "@/features/tasks/QuickAdd";
+import { taskHref } from "@/features/tasks/TaskRow";
 import { useIsPhone } from "@/theme/layout";
 import { c, r, s, scheme, shadows } from "@/theme/tokens";
 import { Icon } from "@/ui/Icon";
@@ -76,7 +77,8 @@ export function TodayScreen() {
             selection.set({ taskId: id });
             return;
           }
-          if (src.type === "task") router.push(`/task/${id}?date=${day}`);
+          if (src.type === "task")
+            router.push(taskHref(src.task.repeat ? src.task : { _id: src.task._id, date: day }));
           else setSheet({ kind: src.type, id });
         },
         fill: (from, to) => setSheet({ kind: "fill", from, to, preselect: null }),
@@ -467,12 +469,12 @@ function RightPanel({
             </Press>
             {src.type === "task" ? (
               <ItemCard
-                key={src.task._id}
+                key={selected}
                 id={src.task._id}
                 day={src.task.date ?? day}
                 panel
                 onClose={unselect}
-                onEdit={() => router.push(`/task/${src.task._id}?edit=1`)}
+                onEdit={() => router.push(taskHref(src.task, "1"))}
               />
             ) : src.type === "habit" ? (
               <HabitCard habit={src.habit} day={day} onClose={unselect} panel />
@@ -591,7 +593,7 @@ function useDesktopKeys(active: boolean, day: string, setDay: (d: string) => voi
         else if (e.key === "t" || e.key === "T") shownDay.set(null);
         else if ((e.key === "e" || e.key === "E") && selected) {
           const src = now?.sources.get(selected);
-          if (src?.type === "task") router.push(`/task/${selected}?edit=1`);
+          if (src?.type === "task") router.push(taskHref(src.task, "1"));
         } else if ((e.key === "x" || e.key === "X") && selected) {
           const src = now?.sources.get(selected);
           if (src?.type === "habit") void checkHabit(src.habit, d, !src.habit.doneToday);

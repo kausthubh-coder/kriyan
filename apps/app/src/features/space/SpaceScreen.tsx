@@ -10,6 +10,7 @@ import { Archive, ChevronRight, Ellipsis, Palette, Pencil, Plus } from "lucide-r
 import { api } from "@kriyan/convex/api";
 import type { Id } from "@kriyan/convex/dataModel";
 import { formatDay } from "@kriyan/core/format";
+import { useHeld } from "@/data/hold";
 import { useClock } from "@/data/time";
 import { useSpaceView, type SpaceView } from "@/data/views";
 import { NoteEditor, NoteToolbarHost } from "@/features/notes/NoteEditor";
@@ -34,7 +35,7 @@ import { AddSpace, ColorPicker } from "./AddSpace";
 function useSpaceDays(id: Id<"spaces">) {
   const { today } = useClock();
   const { isAuthenticated } = useConvexAuth();
-  return useQuery(api.navigation.spaceDays, isAuthenticated ? { id, today } : "skip");
+  return useHeld(useQuery(api.navigation.spaceDays, isAuthenticated ? { id, today } : "skip"), id);
 }
 
 export function SpaceScreen({ id }: { id: Id<"spaces"> }) {

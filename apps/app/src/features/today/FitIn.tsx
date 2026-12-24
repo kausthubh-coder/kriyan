@@ -6,14 +6,14 @@ import { useState } from "react";
 import { Platform, View } from "react-native";
 import { ChevronDown, ChevronUp } from "lucide-react-native";
 import type { FitChip } from "@kriyan/core/today";
-import type { Id } from "@kriyan/convex/dataModel";
-import { completeTask, ticking } from "@/features/tasks/actions";
+import { completeTask, tickKey, ticking } from "@/features/tasks/actions";
 import { useIsPhone } from "@/theme/layout";
 import { c, r, s, spaceTone } from "@/theme/tokens";
 import { Icon } from "@/ui/Icon";
 import { Press } from "@/ui/Press";
 import { DragSource } from "./DragSource";
 import { SpaceBox, T } from "./parts";
+import { taskIdOf } from "./useDay";
 
 /** Rows shown before "Show all": enough to see the day's shape without pushing it off screen. */
 const FOLDED = 4;
@@ -83,7 +83,8 @@ function FitRow({
   onPick: (id: string) => void;
   onOpen: (id: string) => void;
 }) {
-  const isTicking = ticking.useValue((t) => Boolean(t[item.id]));
+  const task = { _id: taskIdOf(item.id), title: item.title, date: item.date };
+  const isTicking = ticking.useValue((t) => Boolean(t[tickKey(task)]));
   return (
     <DragSource
       taskId={item.id}
@@ -106,7 +107,7 @@ function FitRow({
           done={isTicking}
           label={`Complete: ${item.title}`}
           onPress={() => {
-            if (!isTicking) completeTask({ _id: item.id as Id<"tasks">, title: item.title, date: item.date });
+            if (!isTicking) completeTask(task);
           }}
         />
         <Press

@@ -87,7 +87,7 @@ function AllDayPill({ task }: { task: TaskView }) {
     <Press
       role="button"
       accessibilityLabel={`Open ${task.title}`}
-      onPress={() => openTask(task._id)}
+      onPress={() => openTask(task)}
       hoverBg={c.hover}
       style={{
         flexDirection: "row",

@@ -3,7 +3,7 @@
 
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
 import {
   Bell,
   Bot,
@@ -31,14 +31,20 @@ import { Icon } from "@/ui/Icon";
 import { Popover } from "@/ui/Popover";
 import { Press } from "@/ui/Press";
 import { Txt } from "@/ui/Txt";
-import { completeTask, deleteTask, moveTasks, reopenTask, ticking } from "./actions";
+import { completeTask, deleteTask, moveTasks, reopenTask, tickKey, ticking } from "./actions";
 import { liftHaptic } from "./haptics";
 import { DayPicker, Option } from "./pickers";
 import { stepsText } from "./steps";
 import { SwipeRow } from "./SwipeRow";
 
-export function openTask(id: string) {
-  router.push(`/task/${id}`);
+/** `date`: the day the row shows, so what the person changes on a repeat is that day. */
+export function openTask(task: { _id: string; date?: string | null }) {
+  router.push(taskHref(task));
+}
+
+export function taskHref(task: { _id: string; date?: string | null }, edit?: string): Href {
+  const params = [...(edit ? [`edit=${edit}`] : []), ...(task.date ? [`date=${task.date}`] : [])];
+  return `/task/${task._id}${params.length ? `?${params.join("&")}` : ""}` as Href;
 }
 
 /** The row whose menu is open: a long-press on the phone (B2's "hold for the row's menu"). */
@@ -124,7 +130,7 @@ export const TaskRow = memo(function TaskRow({
 }: Props) {
   const phone = useIsPhone();
   const { row } = useControl();
-  const isTicking = ticking.useValue((t) => Boolean(t[task._id]));
+  const isTicking = ticking.useValue((t) => Boolean(t[tickKey(task)]));
   const selected = selection.useValue((st) => st.taskId === task._id);
   const done = task.done || isTicking;
   const tone = spaceTone(task.color);
@@ -189,7 +195,7 @@ export const TaskRow = memo(function TaskRow({
         onPress={() => {
           // The row stays selected after its panel closes, so X, D, M and Delete act on it.
           selection.set({ taskId: task._id });
-          openTask(task._id);
+          openTask(task);
         }}
         onLongPress={
           phone
@@ -286,7 +292,7 @@ export const TaskRow = memo(function TaskRow({
           leading={<Icon icon={NotebookText} size={16} />}
           onPress={() => {
             close();
-            openTask(task._id);
+            openTask(task);
           }}
         />
         <Option

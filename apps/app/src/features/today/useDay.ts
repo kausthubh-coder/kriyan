@@ -14,6 +14,7 @@ import {
   type SentencePart,
   type TimelineEntry,
 } from "@kriyan/core/today";
+import type { Id } from "@kriyan/convex/dataModel";
 import { useClock } from "@/data/time";
 import { useDayView, useProfile, type TaskView, type TodayView } from "@/data/views";
 import { closedDay } from "@/features/review/closedDay";
@@ -83,6 +84,27 @@ export function useDay(day: string): Day | undefined {
   );
 }
 
+/**
+ * Each row's key: its task's id. A repeat can show two of its days at once (yesterday's still open
+ * and today's), so the second one's key names its day too.
+ */
+function rowKeys(tasks: TaskView[]): Map<TaskView, string> {
+  const first = new Map<string, TaskView>();
+  const keys = new Map<TaskView, string>();
+  for (const t of tasks) {
+    const seen = first.get(t._id) ?? t;
+    first.set(t._id, seen);
+    const same = seen.date === t.date && seen.done === t.done;
+    keys.set(t, same ? t._id : `${t._id}|${t.date}${t.done ? "|done" : ""}`);
+  }
+  return keys;
+}
+
+/** The task a row's key is for. */
+export function taskIdOf(key: string): Id<"tasks"> {
+  return key.split("|")[0] as Id<"tasks">;
+}
+
 function compose(
   view: TodayView,
   day: string,
@@ -97,24 +119,25 @@ function compose(
   const sources = new Map<string, Source>();
   const keep = (i: DayItem) => !settings.hideDone || !i.done;
 
-  const tasks = [...view.scheduled, ...view.anytime, ...view.done];
-  for (const t of [...tasks, ...view.due, ...view.earlier]) sources.set(t._id, { type: "task", task: t });
+  const keys = rowKeys([...view.scheduled, ...view.anytime, ...view.due, ...view.done, ...view.earlier]);
+  for (const [t, key] of keys) if (!sources.has(key)) sources.set(key, { type: "task", task: t });
+  const item = (t: TaskView): DayItem => ({ ...taskItem(t), id: keys.get(t) ?? t._id });
   const routines = routinesOf(view);
   for (const r of routines) sources.set(r._id, { type: "routine", routine: r });
   const habits = standaloneHabits(view);
   for (const h of habits) sources.set(h._id, { type: "habit", habit: h });
 
-  const timed = [...view.scheduled.map(taskItem), ...routines.map((r) => routineItem(r, view.spaces))]
+  const timed = [...view.scheduled.map(item), ...routines.map((r) => routineItem(r, view.spaces))]
     .filter(keep)
     .sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
   const untimedTasks = [...view.anytime, ...view.done];
   const birthdays = untimedTasks.filter((t) => t.repeat?.freq === "year");
   const untimed = untimedTasks
     .filter((t) => t.repeat?.freq !== "year")
-    .map(taskItem)
+    .map(item)
     .filter(keep);
-  const due = isToday || day > today ? view.due.map(taskItem) : [];
-  const earlier = isToday ? view.earlier.map(taskItem) : [];
+  const due = isToday || day > today ? view.due.map(item) : [];
+  const earlier = isToday ? view.earlier.map(item) : [];
   const events = timed.filter((i) => i.kind === "event");
 
   const closed = closedOn === day;

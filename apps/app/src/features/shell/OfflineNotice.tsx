@@ -1,4 +1,5 @@
-// A quiet banner while the connection is down. Edits made now are sent when it's back.
+// A quiet banner while the connection is down. Edits made now are sent when it's back, as long as
+// the app stays open: they wait in memory.
 
 import { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -40,7 +41,7 @@ export function OfflineNotice() {
     >
       <Icon icon={WifiOff} size={16} />
       <Txt variant="meta" tone="ink2">
-        You’re offline. Changes you make now will save when you’re back.
+        You’re offline. Keep Kriyan open and your changes save when you’re back.
       </Txt>
     </View>
   );

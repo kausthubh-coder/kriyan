@@ -30,9 +30,10 @@ export function nextStep(steps: readonly Step[] | undefined): { index: number; s
 /** Saves a task's whole list of steps; an empty list clears it. */
 export function useSaveSteps(id: Id<"tasks">) {
   const update = useMutation(api.tasks.update).withOptimisticUpdate((store, args) => {
-    const current = store.getQuery(api.views.task, { id });
-    if (!current || args.steps === undefined) return;
-    store.setQuery(api.views.task, { id }, { ...current, steps: args.steps ?? undefined });
+    if (args.steps === undefined) return;
+    for (const { args: shown, value } of store.getAllQueries(api.views.task))
+      if (value && shown.id === id)
+        store.setQuery(api.views.task, shown, { ...value, steps: args.steps ?? undefined });
   });
   return (steps: Step[]) =>
     void update({ id, steps: steps.length ? steps : null }).catch((e: unknown) => showToast(errorText(e)));

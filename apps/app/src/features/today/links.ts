@@ -21,20 +21,17 @@ function tickLocally(
   date: string,
   done: (index: number) => boolean | null,
 ) {
-  const view = store.getQuery(api.views.today, { today: date });
-  if (!view) return;
-  store.setQuery(
-    api.views.today,
-    { today: date },
-    {
+  for (const { args, value: view } of store.getAllQueries(api.views.today)) {
+    if (!view || args.today !== date) continue;
+    store.setQuery(api.views.today, args, {
       ...view,
       routines: view.routines.map((r) => {
         if (r._id !== routineId) return r;
         const parts = r.parts.map((p) => ({ ...p, done: done(p.index) ?? p.done }));
         return { ...r, parts, done: parts.every((p) => p.done) };
       }),
-    },
-  );
+    });
+  }
 }
 
 export function tickRoutinePart(routine: RoutineView, index: number, date: string, done: boolean) {

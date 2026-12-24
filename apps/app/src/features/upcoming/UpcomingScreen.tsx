@@ -34,7 +34,7 @@ import {
 } from "@kriyan/core/format";
 import { useClock } from "@/data/time";
 import { useTodayView, useWeekView, type TaskView, type WeekView } from "@/data/views";
-import { completeTask, errorText, moveTasks, ticking } from "@/features/tasks/actions";
+import { completeTask, errorText, moveTasks, tickKey, ticking } from "@/features/tasks/actions";
 import { openTask, TaskRow } from "@/features/tasks/TaskRow";
 import { useIsPhone } from "@/theme/layout";
 import { clampDay, externalDrag, registerDropZone, snap } from "@/features/today/drag";
@@ -398,7 +398,7 @@ function TrayCard({ task, today }: { task: TaskView; today: CivilDate }) {
       <Press
         role="button"
         accessibilityLabel={`Open ${task.title}`}
-        onPress={() => openTask(task._id)}
+        onPress={() => openTask(task)}
         scale={false}
         style={{
           flexDirection: "row",
@@ -468,7 +468,7 @@ function ProposalBanner({ proposals, phone }: { proposals: TaskView[]; phone: bo
           {who} proposed {proposals.length} {proposals.length === 1 ? "block" : "blocks"} for{" "}
           {[...new Set(days)].join(" and ")}
         </Txt>
-        <Button label="Review" onPress={() => proposals[0] && openTask(proposals[0]._id)} />
+        <Button label="Review" onPress={() => proposals[0] && openTask(proposals[0])} />
         <Button label="Discard" onPress={() => run(false)} />
         <Button variant="primary" label="Accept all" onPress={() => run(true)} />
       </View>
@@ -491,7 +491,7 @@ function LoadLine({ day }: { day: WeekView["days"][number] }) {
 
 /** A task for the day with no time: tick it off here, or open it. */
 function Anytime({ task }: { task: TaskView }) {
-  const ticked = ticking.useValue((t) => Boolean(t[task._id]));
+  const ticked = ticking.useValue((t) => Boolean(t[tickKey(task)]));
   const tone = spaceTone(task.color);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: s.s2, minHeight: 24 }}>
@@ -506,7 +506,7 @@ function Anytime({ task }: { task: TaskView }) {
       <Press
         role="button"
         accessibilityLabel={`Open ${task.title}`}
-        onPress={() => openTask(task._id)}
+        onPress={() => openTask(task)}
         hoverBg={null}
         scale={false}
         // The row's full 24px height, not just the line of text, is the target.
@@ -531,7 +531,7 @@ function Due({ task }: { task: TaskView }) {
     <Press
       role="button"
       accessibilityLabel={`Open ${task.title}`}
-      onPress={() => openTask(task._id)}
+      onPress={() => openTask(task)}
       hoverBg={null}
       scale={false}
       style={{ flexDirection: "row", alignItems: "flex-start", gap: s.s1, minHeight: 24, paddingTop: s.s1 }}
@@ -825,7 +825,7 @@ function WeekGrid({
                       <Press
                         role="button"
                         accessibilityLabel={`Open ${t.title}, ${formatDay(d.date, today)} ${formatClock(t.time ?? 0)}${proposed ? `, proposed by ${t.proposedBy}` : ""}`}
-                        onPress={() => openTask(t._id)}
+                        onPress={() => openTask(t)}
                         hoverBg={null}
                         scale={false}
                         // b2.html `.ev`: the space's colour as a bar down the left edge over its
@@ -999,7 +999,7 @@ function PlaceRow({ task, day, today }: { task: TaskView; day: CivilDate; today:
       <Press
         role="button"
         accessibilityLabel={`Open ${task.title}`}
-        onPress={() => openTask(task._id)}
+        onPress={() => openTask(task)}
         hoverBg={null}
         scale={false}
         style={{ flex: 1, minWidth: 0 }}

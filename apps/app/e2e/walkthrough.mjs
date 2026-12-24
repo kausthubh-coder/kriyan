@@ -288,6 +288,36 @@ await step("note on a space with the slash menu and a checklist", async () => {
   await page.getByRole("checkbox", { name: /Demo video/ }).waitFor();
 });
 
+await step("an agent's edit to an open task survives Done", async () => {
+  const { taskId } = await op("add_task", { title: "Bio project", note: "Old plan", date: today });
+  await page.goto(`${BASE}/task/${taskId}?edit=1`);
+  await settle(page);
+  const edit = page.getByRole("dialog", { name: "Edit Bio project" });
+  await edit.getByText("Old plan").waitFor();
+  await op("update_task", { taskId, title: "Biology project", note: "New plan" });
+  await page.getByText("New plan").waitFor();
+  await page.getByRole("button", { name: "Done", exact: true }).first().click();
+  await page.waitForTimeout(1500);
+  const task = await op("get_task", { taskId });
+  await op("delete_tasks", { taskIds: [taskId] });
+  if (task.note !== "New plan" || task.title !== "Biology project")
+    throw new Error(`saved "${task.title}" with the note "${task.note}"`);
+});
+
+await step("a tick is kept when the page reloads straight after", async () => {
+  // At 20:00 it's a block of its own, so there's one checkbox for it.
+  const { taskId } = await op("add_task", { title: "Hand in lab", date: today, time: 1200, length: 30 });
+  await page.goto(`${BASE}/today`);
+  await settle(page);
+  await page.getByRole("checkbox", { name: "Complete: Hand in lab" }).first().click();
+  await page.waitForTimeout(300);
+  await page.reload();
+  await settle(page);
+  const { done } = await op("get_task", { taskId });
+  await op("delete_tasks", { taskIds: [taskId] });
+  if (!done) throw new Error("the tick was lost");
+});
+
 await step("settings: create a token, see it once, revoke it", async () => {
   await page.goto(`${BASE}/settings`);
   await settle(page);

@@ -118,7 +118,8 @@ export function occurrencesBetween(
  * The next date a repeating task is due after it was done.
  * `current` is the occurrence that was done; `doneOn` is the person's today when they did it.
  * `timesDone` counts every time it has been done, this one included; "after done" repeats
- * need it to know when "N times" is up. Returns null when the repeat has ended.
+ * need it to know when "N times" is up. `closed` holds later dates already done or skipped.
+ * Returns null when the repeat has ended.
  */
 export function nextAfterDone(
   rule: Repeat,
@@ -126,6 +127,7 @@ export function nextAfterDone(
   current: CivilDate,
   doneOn: CivilDate,
   timesDone?: number,
+  closed?: ReadonlySet<CivilDate>,
 ): CivilDate | null {
   if (rule.fromCompletion) {
     if (rule.end?.kind === "count" && timesDone !== undefined && timesDone >= rule.end.count) return null;
@@ -135,7 +137,7 @@ export function nextAfterDone(
     return next;
   }
   for (const date of occurrences(rule, first)) {
-    if (date > current) return date;
+    if (date > current && !closed?.has(date)) return date;
   }
   return null;
 }
@@ -212,4 +214,250 @@ export function isOccurrence(rule: Repeat, first: CivilDate, date: CivilDate): b
     if (d > date) return false;
   }
   return false;
+}
+
+// One day of a series can move, be skipped or be done on its own. The series keeps a short list of
+// those days, each under the rule's own date, and everything else follows the rule. A series has at
+// most one occurrence a day, so the day a person is looking at always names one occurrence.
+
+/** One day of a series that doesn't follow the rule. */
+export interface RepeatException {
+  /** The rule's date it replaces. */
+  on: CivilDate;
+  /** The day it's on instead (the same day when only its time changed); null when it's done or skipped. */
+  to: CivilDate | null;
+  /** That day's own time in minutes after midnight, null for none. Unset, it has the series' time. */
+  time?: number | null;
+}
+
+/** The fields of a repeating task that say which of its days are still open. */
+export interface Series {
+  repeat: Repeat;
+  repeatFirst: CivilDate;
+  /** The earliest day an open occurrence is on. */
+  date: CivilDate;
+  /** The rule date open occurrences start from; everything before it is done or skipped. Unset, it's `date`. */
+  repeatFrom?: CivilDate;
+  exceptions?: RepeatException[];
+  /** The series' time, which a day without its own time has. */
+  time?: number;
+}
+
+export interface Occurrence {
+  /** The rule's date. */
+  on: CivilDate;
+  /** The day it's on. */
+  date: CivilDate;
+}
+
+/** More days than anyone changes by hand; past it, a series lets go of its oldest open day. */
+export const MAX_EXCEPTIONS = 200;
+
+/** A task's series, or null when it doesn't repeat. */
+export function seriesOf(task: { [K in keyof Series]?: Series[K] }): Series | null {
+  if (!task.repeat || !task.date) return null;
+  const { repeat, date, repeatFrom, exceptions, time } = task;
+  return {
+    repeat,
+    repeatFirst: task.repeatFirst ?? date,
+    date,
+    ...(repeatFrom !== undefined ? { repeatFrom } : {}),
+    ...(exceptions?.length ? { exceptions } : {}),
+    ...(time !== undefined ? { time } : {}),
+  };
+}
+
+const startOf = (s: Series) => s.repeatFrom ?? s.date;
+
+/** The open occurrences on or after `from`, by the day they're on. */
+export function* openOccurrences(s: Series, from: CivilDate = ""): Generator<Occurrence> {
+  const start = startOf(s);
+  const changed = new Set((s.exceptions ?? []).map((x) => x.on));
+  const moved = (s.exceptions ?? [])
+    .flatMap((x) => (x.to !== null && x.on >= start && x.to >= from ? [{ on: x.on, date: x.to }] : []))
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  const usual = function* () {
+    // The first one shows even off the rule's days: a task moved before exceptions were kept.
+    yield start;
+    for (const on of occurrences(s.repeat, s.repeatFirst)) if (on > start) yield on;
+  };
+  for (const on of usual()) {
+    if (changed.has(on) || on < from) continue;
+    while (moved[0] && moved[0].date < on) yield moved.shift()!;
+    yield { on, date: on };
+  }
+  yield* moved;
+}
+
+/** The open occurrence on `date`, or null. */
+export function occurrenceOn(s: Series, date: CivilDate): Occurrence | null {
+  for (const o of openOccurrences(s, date)) return o.date === date ? o : null;
+  return null;
+}
+
+/** The time a task has on `date`: that day's own when it was moved with one, else the task's. */
+export function timeOn(
+  task: Pick<Partial<Series>, "time" | "exceptions">,
+  date: CivilDate | undefined,
+): number | undefined {
+  const own = task.exceptions?.find((x) => x.to !== null && x.to === date)?.time;
+  return own === undefined ? task.time : (own ?? undefined);
+}
+
+/** The series with open occurrences from `from` on: exceptions before it are dropped, `date` follows. */
+function settled(s: Series, from: CivilDate, exceptions: RepeatException[]): Series {
+  const { repeatFrom: _from, exceptions: _exceptions, ...rest } = s;
+  const kept = exceptions.filter((x) => x.on >= from).sort((a, b) => (a.on < b.on ? -1 : 1));
+  const next: Series = { ...rest, repeatFrom: from, ...(kept.length ? { exceptions: kept } : {}) };
+  for (const first of openOccurrences(next)) {
+    next.date = first.date;
+    break;
+  }
+  if (next.date === from) delete next.repeatFrom;
+  return next;
+}
+
+const without = (s: Series, on: CivilDate) => (s.exceptions ?? []).filter((x) => x.on !== on);
+
+/**
+ * Closes the occurrence of rule date `on`, done or skipped, and leaves every other day alone.
+ * `today` and `timesDone` (set when it was ticked, not skipped) are for "after done" repeats.
+ * Returns null when nothing is left.
+ */
+export function closeOccurrence(
+  s: Series,
+  on: CivilDate,
+  today: CivilDate,
+  timesDone?: number,
+): Series | null {
+  const start = startOf(s);
+  const rest = without(s, on);
+  // Ticking an "after done" repeat always counts again from today, whichever day was ticked.
+  if (on !== start && !(s.repeat.fromCompletion && timesDone !== undefined))
+    return settled(s, start, [...rest, { on, to: null }]);
+  const closed = new Set(rest.flatMap((x) => (x.to === null ? [x.on] : [])));
+  const doneOn = on > start && on > today ? on : today;
+  const next = nextAfterDone(s.repeat, s.repeatFirst, on, doneOn, timesDone, closed);
+  return next === null ? null : settled(s, next, rest);
+}
+
+/**
+ * Moves the occurrence of rule date `on` to the day `to`, with its own `time` when one is given.
+ * On a day the series already has, the two become one.
+ */
+export function moveOccurrence(s: Series, on: CivilDate, to: CivilDate, time?: number | null): Series {
+  const start = startOf(s);
+  const rest = without(s, on);
+  const own = time === undefined ? s.exceptions?.find((x) => x.on === on)?.time : time;
+  const differs = own !== undefined && own !== (s.time ?? null);
+  const change = (rule: CivilDate): RepeatException[] =>
+    rule === to && !differs ? [] : [{ on: rule, to, ...(differs ? { time: own } : {}) }];
+  // "After done" has no usual day to come back on, so it simply waits on the new day.
+  if (s.repeat.fromCompletion && on === start)
+    return settled(s, to, [...rest.filter((x) => x.on !== to && x.to !== to), ...change(to)]);
+  const there = occurrenceOn(s, to);
+  if (there && there.on !== on) {
+    const merged = closeOccurrence(s, on, to) ?? s;
+    return time === undefined ? merged : moveOccurrence(merged, there.on, to, time);
+  }
+  return settled(s, start, [...rest, ...change(on)]);
+}
+
+/**
+ * Moves the earliest open occurrence for a caller that doesn't say which day it means: Android 3.1
+ * and older, and agents' calls without `on`. They know one date per series, so going forward passes over the
+ * days between, and going back to a usual day (their Undo) opens the series again from there.
+ */
+export function moveEarliest(s: Series, to: CivilDate, time?: number | null): Series {
+  const on = occurrenceOn(s, s.date)?.on ?? startOf(s);
+  if (to > s.date || (to < startOf(s) && isOccurrence(s.repeat, s.repeatFirst, to))) {
+    const kept = time === undefined ? s.exceptions?.find((x) => x.on === on)?.time : time;
+    const again = startAgain(s, to);
+    return kept === undefined ? again : moveOccurrence(again, to, to, kept);
+  }
+  return moveOccurrence(s, on, to, time);
+}
+
+/** The series open from `date` on, whatever was done or skipped before. */
+export function startAgain(s: Series, date: CivilDate): Series {
+  return settled(
+    s,
+    date,
+    without(s, date).filter((x) => x.to !== date),
+  );
+}
+
+/** Every day at the series' own time again. */
+export function withoutOwnTimes(s: Series): Series {
+  return settled(
+    s,
+    startOf(s),
+    (s.exceptions ?? []).flatMap(({ on, to }) => (on === to ? [] : [{ on, to }])),
+  );
+}
+
+/** Lets go of the oldest open days while the list of changed days is too long. Null: it's all ahead. */
+export function withinLimit(s: Series, today: CivilDate): Series | null {
+  let next = s;
+  while ((next.exceptions?.length ?? 0) > MAX_EXCEPTIONS) {
+    const shorter = startOf(next) < today ? closeOccurrence(next, startOf(next), today) : null;
+    if (!shorter) return null;
+    next = shorter;
+  }
+  return next;
+}
+
+/** What one change to a series replaced, so Undo puts back that change and nothing made since. */
+export interface SeriesUndo {
+  /** Where open occurrences started before the change, and after it. */
+  from: CivilDate;
+  until: CivilDate;
+  /** The days it changed, as they were; `exception` null is a day on its usual date. */
+  was: { on: CivilDate; exception: RepeatException | null; reopen?: boolean }[];
+}
+
+const sameException = (a: RepeatException | null, b: RepeatException | null) =>
+  a === b || (a !== null && b !== null && a.on === b.on && a.to === b.to && a.time === b.time);
+
+export function seriesUndo(before: Series, after: Series): SeriesUndo {
+  const from = startOf(before);
+  const until = startOf(after);
+  const find = (s: Series, on: CivilDate) => s.exceptions?.find((x) => x.on === on) ?? null;
+  const changed = [...(before.exceptions ?? []), ...(after.exceptions ?? [])].map((x) => x.on);
+  const was: SeriesUndo["was"] = [];
+  for (const on of [...new Set(changed)].sort()) {
+    if (on < from) continue;
+    const [old, now] = [find(before, on), find(after, on)];
+    if (on >= until && sameException(old, now)) continue;
+    const reopen = on >= until && now?.to === null && old?.to !== null;
+    was.push({ on, exception: old, ...(reopen ? { reopen } : {}) });
+  }
+  return { from, until, was };
+}
+
+export function undoSeries(now: Series, { from, until, was: days }: SeriesUndo): Series {
+  const start = startOf(now);
+  // A day closed before the change and by it, that something opened since, stays open.
+  const was = days.filter((w) => !(w.on < until && w.on >= start && w.exception?.to === null));
+  // The change opened days again (an older app's Undo): they were done before it, so they close.
+  if (from > until) return settled(now, from > start ? from : start, exceptionsAfter(now, was));
+  const opened = [...(from < until ? [from] : []), ...was.flatMap((w) => (w.reopen ? [w.on] : []))].sort();
+  const first = opened[0] !== undefined && opened[0] < start ? opened[0] : start;
+  // Days closed since, by another change, stay closed.
+  const touched = new Set(was.map((w) => w.on));
+  const since: RepeatException[] = [];
+  if (first < start)
+    for (const on of occurrences(now.repeat, now.repeatFirst)) {
+      if (on >= start) break;
+      if (on > first && !(on >= from && on < until) && !touched.has(on)) since.push({ on, to: null });
+    }
+  return settled(now, first, [...exceptionsAfter(now, was), ...since]);
+}
+
+function exceptionsAfter(now: Series, was: SeriesUndo["was"]): RepeatException[] {
+  const touched = new Set(was.map((w) => w.on));
+  return [
+    ...(now.exceptions ?? []).filter((x) => !touched.has(x.on)),
+    ...was.flatMap((w) => (w.exception ? [w.exception] : [])),
+  ];
 }

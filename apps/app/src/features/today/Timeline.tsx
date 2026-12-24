@@ -9,7 +9,7 @@ import { formatClock } from "@kriyan/core/dates";
 import { formatTimeRange } from "@kriyan/core/format";
 import { layoutDay } from "@kriyan/core/layout";
 import type { TaskView } from "@/data/views";
-import { completeTask, placeTasks, reopenTask, ticking, updateTask } from "@/features/tasks/actions";
+import { completeTask, placeTask, reopenTask, tickKey, ticking, updateTask } from "@/features/tasks/actions";
 import { openTask } from "@/features/tasks/TaskRow";
 import { useIsPhone, useType } from "@/theme/layout";
 import { c, r, s, spaceTone } from "@/theme/tokens";
@@ -76,7 +76,8 @@ export function Timeline({ date, items, now, dayStart, dayEnd, foldBefore }: Pro
 
   const onDrop = useCallback(
     (taskId: string, drop: Drop) => {
-      if (drop.minutes !== null) void placeTasks([taskId as TaskView["_id"]], date, drop.minutes);
+      if (drop.minutes !== null)
+        void placeTask({ _id: taskId as TaskView["_id"], date: null }, date, drop.minutes);
     },
     [date],
   );
@@ -146,7 +147,7 @@ export function Timeline({ date, items, now, dayStart, dayEnd, foldBefore }: Pro
         ? placed.map((p) => {
             const t = byId.get(p.id);
             if (!t) return null;
-            const done = t.done || Boolean(ticked[t._id]);
+            const done = t.done || Boolean(ticked[tickKey(t)]);
             const tone = spaceTone(t.color);
             // Each level a block sits on top of moves it right, so the one below keeps its title.
             const indent = Math.min(p.depth, 3) * s.s6;
@@ -167,7 +168,7 @@ export function Timeline({ date, items, now, dayStart, dayEnd, foldBefore }: Pro
                 length={t.length}
                 hourPx={hourPx}
                 disabled={t.projected}
-                onMove={(start) => void placeTasks([t._id], date, start)}
+                onMove={(start) => void placeTask(t, date, start)}
                 onResize={(length) => void updateTask({ id: t._id, length })}
               >
                 <Hoverable
@@ -203,7 +204,7 @@ export function Timeline({ date, items, now, dayStart, dayEnd, foldBefore }: Pro
                         disabled={t.projected}
                         label={`${done ? "Mark not done" : "Complete"}: ${t.title}`}
                         onPress={() =>
-                          t.done ? !t.repeat && reopenTask(t._id) : !ticked[t._id] && completeTask(t)
+                          t.done ? !t.repeat && reopenTask(t._id) : !ticked[tickKey(t)] && completeTask(t)
                         }
                       />
                     </View>
@@ -211,7 +212,7 @@ export function Timeline({ date, items, now, dayStart, dayEnd, foldBefore }: Pro
                   <Press
                     role="button"
                     accessibilityLabel={`Open ${t.title}, ${formatTimeRange(p.start, t.length ?? undefined)}`}
-                    onPress={() => openTask(t._id)}
+                    onPress={() => openTask(t)}
                     hoverBg={null}
                     scale={false}
                     style={{

@@ -206,3 +206,158 @@ describe("parseTask", () => {
     ]);
   });
 });
+
+// Each phrase below once landed on another day or time, or left part of itself in the title.
+describe("what you type lands when you meant", () => {
+  // Thursday 24 December 2026.
+  const xmasEve = "2026-12-24";
+  const read = (s: string, on = xmasEve) => {
+    const { spans: _spans, ...rest } = parseTask(s, on);
+    return rest;
+  };
+  const marked = (s: string) =>
+    parseTask(s, xmasEve).spans.map((x) => [s.slice(x.start, x.end), x.kind] as const);
+
+  test("a reminder on a task with only a due date gives it no day", () => {
+    expect(read("Essay due mon 5pm remind 1 day before")).toEqual({
+      title: "Essay",
+      deadline: "2026-12-28",
+      dueTime: 17 * 60,
+      reminders: [{ kind: "before", minutes: 1440 }],
+    });
+    // With no due date either, today is still the only day it can ring on.
+    expect(read("take tablets remind at 9pm").date).toBe(xmasEve);
+    // A time of its own is a plan for today, due date or not.
+    expect(read("essay 4pm due mon remind 1h before").date).toBe(xmasEve);
+  });
+
+  test("a deadline at midnight is the end of that day", () => {
+    expect(read("submit essay by midnight")).toEqual({
+      title: "submit essay",
+      deadline: xmasEve,
+      dueTime: 23 * 60 + 59,
+      reminders: [],
+    });
+    expect(read("essay due fri midnight")).toMatchObject({ deadline: "2026-12-25", dueTime: 1439 });
+    expect(read("essay due midnight fri")).toMatchObject({ deadline: "2026-12-25", dueTime: 1439 });
+    expect(marked("essay due fri midnight")).toEqual([["due fri midnight", "deadline"]]);
+  });
+
+  test("a bare time from 1:00 to 6:59 is the afternoon, as at 5 is", () => {
+    const time = (s: string) => read(s).time;
+    expect(time("call at 5:30")).toBe(17 * 60 + 30);
+    expect(time("pick up kids 3:30")).toBe(15 * 60 + 30);
+    expect(time("tea 1:00")).toBe(13 * 60);
+    expect(time("dinner 6:59")).toBe(18 * 60 + 59);
+    expect(read("report due fri 5:30").dueTime).toBe(17 * 60 + 30);
+    expect(read("call mum fri remind at 6:30").reminders).toEqual([
+      { kind: "day", offset: 0, time: 18 * 60 + 30 },
+    ]);
+    expect(marked("pick up kids 3:30")).toEqual([["3:30", "time"]]);
+  });
+
+  test("a leading zero, am, or a later hour keeps the morning", () => {
+    const time = (s: string) => read(s).time;
+    expect(time("run 06:30")).toBe(6 * 60 + 30);
+    expect(time("feed the baby 03:30")).toBe(3 * 60 + 30);
+    expect(time("wake up at 6:30am")).toBe(6 * 60 + 30);
+    expect(time("standup 7:00")).toBe(7 * 60);
+    expect(time("standup 9:30")).toBe(9 * 60 + 30);
+    expect(time("lunch 12:30")).toBe(12 * 60 + 30);
+  });
+
+  test("a bare range follows the same rule and stays the length it says", () => {
+    const range = (s: string) => [read(s).time, read(s).length];
+    expect(range("lab 2:00-3:15")).toEqual([14 * 60, 75]);
+    expect(range("gym 6:30-7:30")).toEqual([18 * 60 + 30, 60]);
+    expect(range("workshop 9:30-1:00")).toEqual([9 * 60 + 30, 210]);
+    expect(range("workshop 9am-1:30")).toEqual([9 * 60, 270]);
+    // The 24-hour clock, or no reading later that day: as written.
+    expect(range("shift 6:00-14:00")).toEqual([6 * 60, 480]);
+    expect(range("run 05:30-06:15")).toEqual([5 * 60 + 30, 45]);
+    expect(range("hike 6:30-12:30")).toEqual([6 * 60 + 30, 360]);
+    expect(range("run 5am-6:30")).toEqual([5 * 60, 90]);
+    expect(range("lab 10:15-11:30")).toEqual([10 * 60 + 15, 75]);
+  });
+
+  test("a range past midnight gets its time and length", () => {
+    expect(read("party fri 10pm-2am")).toEqual({
+      title: "party",
+      date: "2026-12-25",
+      time: 22 * 60,
+      length: 240,
+      reminders: [],
+    });
+    expect(read("shift 22:00-06:00")).toEqual({
+      title: "shift",
+      date: xmasEve,
+      time: 22 * 60,
+      length: 480,
+      reminders: [],
+    });
+    expect(read("party sat 10-2am")).toMatchObject({ title: "party", time: 22 * 60, length: 240 });
+    expect(read("film 9pm to 12am")).toMatchObject({ title: "film", time: 21 * 60, length: 180 });
+    expect(marked("party fri 10pm-2am")).toEqual([
+      ["fri", "date"],
+      ["10pm-2am", "time"],
+    ]);
+  });
+
+  test("a range that could be a slip stays in the title", () => {
+    for (const s of ["call 3pm-2pm", "gym 6pm-8", "lab 14:00-3:30", "shift 2pm-10am"])
+      expect(read(s)).toEqual({ title: s, reminders: [] });
+  });
+
+  test("SAT in capitals is the test, unless the whole sentence is in capitals", () => {
+    expect(read("register for the SAT")).toEqual({ title: "register for the SAT", reminders: [] });
+    expect(read("SAT practice test saturday 9am")).toEqual({
+      title: "SAT practice test",
+      date: "2026-12-26",
+      time: 9 * 60,
+      reminders: [],
+    });
+    expect(marked("SAT practice test saturday 9am")).toEqual([
+      ["saturday", "date"],
+      ["9am", "time"],
+    ]);
+    expect(read("CALL MUM SAT 5PM")).toMatchObject({ title: "CALL MUM", date: "2026-12-26" });
+    // Only a day and a time, as in "kriyan move 2 SAT 5pm".
+    expect(read("SAT 5pm")).toMatchObject({ title: "", date: "2026-12-26", time: 17 * 60 });
+    expect(read("gym Sat")).toMatchObject({ title: "gym", date: "2026-12-26" });
+  });
+
+  test("weekdays listed with an end date repeat every week until then", () => {
+    const typed = "class mon wed fri 10-10:50am until may 7";
+    expect(read(typed)).toEqual({
+      title: "class",
+      date: "2026-12-25",
+      time: 10 * 60,
+      length: 50,
+      repeat: {
+        freq: "week",
+        interval: 1,
+        weekdays: [0, 2, 4],
+        end: { kind: "on", date: "2027-05-07" },
+      },
+      reminders: [],
+    });
+    expect(marked(typed)).toEqual([
+      ["mon wed fri", "repeat"],
+      ["10-10:50am", "time"],
+      ["until may 7", "repeat"],
+    ]);
+    // Without an end, or with one inside the week, it may be a single trip.
+    expect(read("class mon wed 9am").repeat).toBeUndefined();
+    expect(read("conference mon tue until thu").repeat).toBeUndefined();
+  });
+
+  test("29 February waits for a leap year", () => {
+    expect(read("mom's birthday feb 29 every year")).toEqual({
+      title: "mom's birthday",
+      date: "2028-02-29",
+      repeat: { freq: "year", interval: 1 },
+      reminders: [],
+    });
+    expect(read("renew passport feb 30")).toEqual({ title: "renew passport feb 30", reminders: [] });
+  });
+});

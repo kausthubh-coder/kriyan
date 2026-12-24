@@ -6,7 +6,6 @@
 
 import { ConvexError, v } from "convex/values";
 import { weekday, addDays, todayIn } from "@kriyan/core/dates";
-import { formatDay } from "@kriyan/core/format";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import * as Asks from "./model/asks";
@@ -35,7 +34,7 @@ export const timeZone = internalQuery({
 
 export const get_today = internalQuery({
   args: { ...read, date: v.optional(v.string()) },
-  handler: async (ctx, { ownerId, today, date }) => Views.todayView(ctx, ownerId, date ?? today),
+  handler: async (ctx, { ownerId, today, date }) => Views.todayView(ctx, ownerId, date ?? today, today),
 });
 
 export const get_week = internalQuery({
@@ -87,6 +86,9 @@ const taskFields = {
   prepFor: v.optional(v.id("tasks")),
 };
 
+/** On a repeating task: the date the agent read it on, so that occurrence is the one that changes. */
+const on = v.optional(v.string());
+
 /** A patch's fields; null clears one. */
 const patchFields = {
   title: v.optional(v.string()),
@@ -128,10 +130,11 @@ async function updateOne(
   agent: string,
   taskId: Id<"tasks">,
   patch: Tasks.TaskPatch,
+  on?: string,
 ) {
   const was = owned(await ctx.db.get(taskId), ownerId, "task");
   const keys = Object.keys(patch).filter((k) => patch[k as keyof typeof patch] !== undefined);
-  await Tasks.updateTask(ctx, ownerId, taskId, patch);
+  await Tasks.updateTask(ctx, ownerId, taskId, patch, on !== undefined ? { on } : {});
   // Clearing the deadline clears the due time with it, so Undo must bring both back.
   if (patch.deadline === null && patch.dueTime === undefined && was.dueTime !== undefined)
     keys.push("dueTime");
@@ -140,7 +143,7 @@ async function updateOne(
     kind: onlyWhen ? "move" : "change",
     taskId,
     title: was.title,
-    before: Activity.beforePatch(was, keys),
+    before: Activity.beforePatch(was, (await ctx.db.get(taskId))!, keys),
   });
 }
 
@@ -187,9 +190,9 @@ export const add_task = internalMutation({
 });
 
 export const update_task = internalMutation({
-  args: { ...writer, taskId: v.id("tasks"), ...patchFields },
-  handler: async (ctx, { ownerId, agent, taskId, ...patch }) => {
-    await updateOne(ctx, ownerId, agent, taskId, patch);
+  args: { ...writer, taskId: v.id("tasks"), on, ...patchFields },
+  handler: async (ctx, { ownerId, agent, taskId, on, ...patch }) => {
+    await updateOne(ctx, ownerId, agent, taskId, patch, on);
     return { taskId, task: await Views.oneTask(ctx, ownerId, taskId, await todayOf(ctx, ownerId)) };
   },
 });
@@ -244,17 +247,22 @@ export const move_tasks = internalMutation({
     taskIds: v.array(v.id("tasks")),
     date: v.union(v.string(), v.null()),
     time: nullable(v.number()),
+    on,
   },
-  handler: async (ctx, { ownerId, agent, taskIds, date, time }) => {
+  handler: async (ctx, { ownerId, agent, taskIds, date, time, on }) => {
     const keys = time !== undefined ? ["date", "time"] : ["date"];
     const was = await Promise.all(taskIds.map(async (id) => owned(await ctx.db.get(id), ownerId, "task")));
-    await Tasks.moveTasks(ctx, ownerId, taskIds, { date, ...(time !== undefined ? { time } : {}) });
+    await Tasks.moveTasks(ctx, ownerId, taskIds, {
+      date,
+      ...(time !== undefined ? { time } : {}),
+      ...(on !== undefined ? { on } : {}),
+    });
     for (const task of was)
       await Activity.record(ctx, ownerId, agent, {
         kind: "move",
         taskId: task._id,
         title: task.title,
-        before: Activity.beforePatch(task, keys),
+        before: Activity.beforePatch(task, (await ctx.db.get(task._id))!, keys),
       });
     return { moved: taskIds.length };
   },
@@ -270,7 +278,7 @@ export const close_day = internalMutation({
         kind: "move",
         taskId: t._id,
         title: t.title,
-        before: { date: t.date },
+        before: t.undo ? { series: t.undo } : { date: t.date },
       });
     return { moved: moved.length, to: addDays(today, 1), taskIds: moved.map((t) => t._id) };
   },
@@ -504,12 +512,12 @@ export const add_tasks = internalMutation({
 });
 
 export const update_tasks = internalMutation({
-  args: { ...writer, updates: v.array(v.object({ taskId: v.string(), ...patchItem })) },
+  args: { ...writer, updates: v.array(v.object({ taskId: v.string(), on, ...patchItem })) },
   handler: async (ctx, { ownerId, agent, updates }) => {
     const { map } = await Views.spaceMap(ctx, ownerId);
-    const results = await each(updates, async ({ taskId: raw, ...item }) => {
+    const results = await each(updates, async ({ taskId: raw, on, ...item }) => {
       const taskId = idIn(ctx, "tasks", raw, "task");
-      await updateOne(ctx, ownerId, agent, taskId, refsIn(ctx, item) as Tasks.TaskPatch);
+      await updateOne(ctx, ownerId, agent, taskId, refsIn(ctx, item) as Tasks.TaskPatch, on);
       return { task: Views.taskRow(owned(await ctx.db.get(taskId), ownerId, "task"), map) };
     });
     return { updated: results.length - failed(results), failed: failed(results), results };
@@ -744,21 +752,14 @@ export const skip_occurrence = internalMutation({
   args: { ...writer, taskId: v.id("tasks"), date: nullable(v.string()) },
   handler: async (ctx, { ownerId, agent, taskId, date }) => {
     const was: Doc<"tasks"> = owned(await ctx.db.get(taskId), ownerId, "task");
-    // Like a tick: a retried call must not skip the next occurrence too.
-    if (date !== undefined && date !== (was.date ?? null))
-      throw new ConvexError(
-        was.date
-          ? `That task is on ${formatDay(was.date, todayIn((await getProfile(ctx, ownerId)).timeZone))} now, so nothing was skipped.`
-          : "That task has no date now, so nothing was skipped.",
-      );
-    const skipped = await Tasks.skipOccurrence(ctx, ownerId, taskId);
+    const skipped = await Tasks.skipOccurrence(ctx, ownerId, taskId, date);
     // The last occurrence has nothing after it and goes to the trash; Undo restores it.
     await Activity.record(
       ctx,
       ownerId,
       agent,
-      skipped.next
-        ? { kind: "move", taskId, title: was.title, before: { date: was.date ?? null } }
+      skipped.undo
+        ? { kind: "move", taskId, title: was.title, before: { series: skipped.undo } }
         : { kind: "delete", taskId, title: was.title },
     );
     return { taskId, skipped: skipped.date, next: skipped.next };
