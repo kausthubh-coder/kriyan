@@ -1,8 +1,8 @@
 // Kriyan's service worker: the app opens offline, and reminders arrive with the tab closed.
 // - Pages (every route is the one index.html): network first, so a deploy shows at once; the
 //   last copy when offline. The app then shows its offline notice.
-// - /_expo/static/* and /assets/*: cache first. Expo names them by content hash, so a cached
-//   file never goes stale.
+// - /_expo/static/*, /assets/* and /fonts/*: cache first. Expo names its files by content hash and
+//   a font's name carries a version, so a cached file never goes stale.
 // - Clerk's script from its CDN: the cached copy, refreshed in the background. Clerk's "who is
 //   signed in" answers: from the network, the last one when offline.
 // - Push: a reminder from the server (packages/convex/convex/webPush.ts), shown as a
@@ -45,7 +45,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (request.mode === "navigate") {
     event.respondWith(page(request));
-  } else if (url.pathname.startsWith("/_expo/static/") || url.pathname.startsWith("/assets/")) {
+  } else if (/^\/(_expo\/static|assets|fonts)\//.test(url.pathname)) {
     event.respondWith(hashed(request));
   }
 });
@@ -69,7 +69,10 @@ async function hashed(request) {
   const hit = await cache.match(request);
   if (hit) return hit;
   const response = await fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
+  // A file an old page asks for after a deploy may be gone. If the host answers with the app's page
+  // instead, keeping that as the file would break the app until the cache is cleared.
+  const page = (response.headers.get("content-type") ?? "").includes("text/html");
+  if (response.ok && !page) await cache.put(request, response.clone());
   return response;
 }
 
