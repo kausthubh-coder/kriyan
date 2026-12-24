@@ -57,7 +57,7 @@ export const repeatSchema: Schema = {
 export const remindersSchema: Schema = {
   type: "array",
   description:
-    "Reminders. {kind:'before',minutes:10} fires 10 minutes before the start (or before 09:00 for a task with no time); {kind:'day',offset:-1,time:1200} fires the day before at 20:00.",
+    "Reminders. {kind:'before',minutes:10} fires 10 minutes before the start (or before 09:00 for a task with no time); {kind:'day',offset:-1,time:1200} fires the day before at 20:00. A task with a deadline and no date counts from when it's due.",
   items: {
     oneOf: [
       {
@@ -330,7 +330,7 @@ const BASE_OPS: OpSpec[] = [
     destructive: true,
     idempotent: true,
     description:
-      "Move everything still open today to tomorrow, keeping times. Events, done tasks and proposals stay.",
+      "Move everything still open today to tomorrow, keeping times. Events, yearly dates such as birthdays, done tasks and proposals stay.",
     input: obj({}),
   },
   {

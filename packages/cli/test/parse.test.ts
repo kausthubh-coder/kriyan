@@ -168,6 +168,21 @@ describe("what add understood", () => {
       "  Time  09:00",
     ]);
   });
+
+  test("due at midnight, a night past midnight and a class until May", () => {
+    expect(describeParsed(parseTask("submit essay by midnight", TODAY), TODAY)).toEqual([
+      "  Due  Today, 23:59",
+    ]);
+    expect(describeParsed(parseTask("party fri 10pm-2am", TODAY), TODAY)).toEqual([
+      "  Date  Fri 16 Oct",
+      "  Time  22:00–02:00",
+    ]);
+    expect(describeParsed(parseTask("class mon wed fri 10-10:50am until may 7", TODAY), TODAY)).toEqual([
+      "  Date     Tomorrow, Wed 14 Oct",
+      "  Time     10:00–10:50",
+      "  Repeats  Every Mon, Wed and Fri, until Fri 7 May 2027",
+    ]);
+  });
 });
 
 describe("colour", () => {

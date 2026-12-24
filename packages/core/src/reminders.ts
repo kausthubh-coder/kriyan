@@ -4,9 +4,9 @@
 import { addDays, zonedInstant, type CivilDate } from "./dates.ts";
 
 export type Reminder =
-  /** Minutes before the task starts. For a task with no time, before `defaultTime` on its day. */
+  /** Minutes before the task starts (or is due). With no time, before DEFAULT_REMINDER_TIME that day. */
   | { kind: "before"; minutes: number }
-  /** A clock time on the task's day (offset 0) or a day before it (offset -1, -2, ...). */
+  /** A clock time on the task's day, or the day it's due (offset 0), or a day before it (offset -1, -2, ...). */
   | { kind: "day"; offset: number; time: number };
 
 /** When a task has a date but no time, "before" reminders count back from this time (09:00). */
@@ -39,6 +39,22 @@ export function reminderInstants(
         : zonedInstant(addDays(occurrence.date, r.offset), r.time, timeZone),
     )
     .sort((a, b) => a - b);
+}
+
+/**
+ * What a task's reminders count back from: its day, or when it's due if it has no day. Null when
+ * it has neither, so nothing can ring.
+ */
+export function reminderAnchor(task: {
+  date?: CivilDate | null | undefined;
+  time?: number | null | undefined;
+  deadline?: CivilDate | null | undefined;
+  dueTime?: number | null | undefined;
+}): { date: CivilDate; time?: number; due: boolean } | null {
+  const due = !task.date;
+  const date = task.date || task.deadline;
+  const time = due ? task.dueTime : task.time;
+  return date ? { date, ...(time === null || time === undefined ? {} : { time }), due } : null;
 }
 
 /** Two reminders that fire at the same moment for every occurrence are the same reminder. */

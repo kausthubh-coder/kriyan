@@ -7,6 +7,7 @@
 //   run every 2 days after done
 //   problem set due thu
 //   workshop 8 coding due fri 23:55
+//   class mon wed fri 10-10:50am until may 7
 
 import {
   addDays,
@@ -101,7 +102,8 @@ export function parseDate(text: string, today: CivilDate): CivilDate | null {
     const day = Number(m[1]);
     const month = monthOf(m[2]!);
     const [y] = parts(today);
-    for (const year of [y, y + 1]) {
+    // 29 February can be up to eight years away (2096 to 2104).
+    for (let year = y; year <= y + 8; year++) {
       if (day > daysInMonth(year, month)) continue;
       const date = fromParts(year, month, day);
       if (date >= today) return date;
@@ -136,6 +138,62 @@ export function parseClock(text: string, viaAt = false): number | null {
     h += 12;
   }
   return h < 24 ? h * 60 + min : null;
+}
+
+const HALF_DAY = 12 * 60;
+const DAY = 24 * 60;
+/** 1:00 to 6:59 with no am or pm and no leading zero: the afternoon, as "at 5" is. */
+const AFTERNOON = /^[1-6]:\d{2}$/;
+/** Only the 24-hour clock writes these: "06:30", "14:00", "0:15". */
+const ON_24H = /^0|^1[3-9]|^2\d/;
+/** The longest range that may run past midnight: "2pm-10am" is more likely a slip than 20 hours. */
+const LONGEST_NIGHT = 16 * 60;
+
+/** A time as a sentence means it: "5:30" is 17:30, while "05:30" and "5:30am" are the morning. */
+function spokenClock(text: string, viaAt = false): number | null {
+  const time = parseClock(text, viaAt);
+  return time !== null && AFTERNOON.test(text.trim()) ? time + HALF_DAY : time;
+}
+
+interface ClockRange {
+  start: number;
+  length: number;
+}
+
+/** "10pm-2am": from the evening into the next morning. */
+function pastMidnight(start: number, end: number): ClockRange | null {
+  const length = end + DAY - start;
+  return start >= HALF_DAY && end < HALF_DAY && length <= LONGEST_NIGHT ? { start, length } : null;
+}
+
+/** A range with am or pm on at least one side: "9-10:30am", "10-12pm", "9am-1:30", "10pm-2am". */
+function meridiemRange(from: string, fromMer: string | undefined, to: string, toMer: string | undefined) {
+  let start = parseClock(from + (fromMer ?? toMer));
+  let end = parseClock(to + (toMer ?? ""));
+  if (start === null || end === null) return null;
+  // "10-12pm" is 10:00 to 12:00: a start that borrowed "pm" and landed after the end
+  // takes the other half of the day.
+  if (!fromMer && start >= end) start = (start + HALF_DAY) % DAY;
+  if (!toMer && end <= start && AFTERNOON.test(to)) end += HALF_DAY;
+  if (end > start) return { start, length: end - start };
+  return toMer === "am" ? pastMidnight(start, end) : null;
+}
+
+/** A range of bare times: "2:00-3:15" is the afternoon, "14:00-15:30" and "22:00-06:00" as written. */
+function bareRange(from: string, to: string): ClockRange | null {
+  const start = parseClock(from);
+  const end = parseClock(to);
+  if (start === null || end === null) return null;
+  if (!ON_24H.test(from) && !ON_24H.test(to)) {
+    // It ends the next time the clock shows that time.
+    const spoken = AFTERNOON.test(from) ? start + HALF_DAY : start;
+    const until = [end, end + HALF_DAY].find((t) => t > spoken && t < DAY);
+    if (until !== undefined) return { start: spoken, length: until - spoken };
+  }
+  if (end > start) return { start, length: end - start };
+  // "14:00-3:30" mixes the two clocks and may mean 15:30, so it isn't read as a night.
+  if (!to.startsWith("0") && end + HALF_DAY > start) return null;
+  return pastMidnight(start, end);
 }
 
 function minutesOf(amount: string, unit: string): number {
@@ -190,6 +248,16 @@ export function parseTask(input: string, today: CivilDate): ParsedTask {
     if (m[2] || m[1]!.startsWith("every!")) rule.fromCompletion = true;
     out.repeat = rule;
   });
+  // "class mon wed fri until may 7": weekdays with an end are a repeat without "every", as long
+  // as the end leaves room for them to come round again ("conference mon tue until thu" doesn't).
+  if (!out.repeat)
+    take(new RegExp(`(?<!\\S)(?:on\\s+)?${WD_LIST}${END}`, "i"), "repeat", (m) => {
+      const rule: Repeat = { freq: "week", interval: 1, weekdays: weekdaysIn(m[0]) };
+      const until = new RegExp(`(?<!\\S)(?:until|till)\\s+(${DATE})${END}`, "i").exec(masked);
+      const end = until ? parseDate(until[1]!, today) : null;
+      if (rule.weekdays!.length < 2 || !end || end < addDays(firstOccurrence(rule, today), 7)) return false;
+      out.repeat = rule;
+    });
   // "until dec 11" and "10 times" end a repeat wherever they appear in the sentence.
   take(new RegExp(`(?<!\\S)(?:until|till)\\s+(${DATE})${END}`, "i"), "repeat", (m) => {
     const until = out.repeat ? parseDate(m[1]!, today) : null;
@@ -213,11 +281,11 @@ export function parseTask(input: string, today: CivilDate): ParsedTask {
         if (r[1] && r[2])
           out.reminders.push({ kind: "before", minutes: minutesOf(r[1], r[2].toLowerCase()) });
         else if (r[3] && r[4]) {
-          const time = parseClock(r[4]);
+          const time = spokenClock(r[4]);
           if (time !== null)
             out.reminders.push({ kind: "day", offset: r[3].toLowerCase().startsWith("day") ? -1 : 0, time });
         } else if (r[5]) {
-          const time = parseClock(r[5], true);
+          const time = spokenClock(r[5], true);
           if (time !== null) out.reminders.push({ kind: "day", offset: 0, time });
         }
       }
@@ -237,7 +305,8 @@ export function parseTask(input: string, today: CivilDate): ParsedTask {
       const timeText = m[2] ?? m[3];
       const date = dayText ? parseDate(dayText, today) : today;
       if (!date) return false;
-      const time = timeText ? parseClock(timeText) : undefined;
+      // Due at midnight is the end of that day, not the 00:00 it began with.
+      const time = !timeText ? undefined : /^midnight$/i.test(timeText) ? DAY - 1 : spokenClock(timeText);
       if (time === null) return false;
       out.deadline = date;
       if (time !== undefined) out.dueTime = time;
@@ -259,7 +328,7 @@ export function parseTask(input: string, today: CivilDate): ParsedTask {
     },
   );
 
-  // 9-10:30am, 14:00-15:30
+  // 9-10:30am, 14:00-15:30, 10pm-2am
   take(
     new RegExp(
       `(?<!\\S)(?:at\\s+)?(\\d{1,2}(?::\\d{2})?)\\s*(am|pm)?\\s*(?:-|–|to)\\s*(\\d{1,2}(?::\\d{2})?)\\s*(am|pm)?${END}`,
@@ -267,18 +336,14 @@ export function parseTask(input: string, today: CivilDate): ParsedTask {
     ),
     "time",
     (m) => {
-      const endMer = m[4]?.toLowerCase();
-      const startMer = m[2]?.toLowerCase() ?? endMer;
-      if (!startMer && !(m[1]!.includes(":") && m[3]!.includes(":"))) return false;
-      let start = parseClock(m[1]! + (startMer ?? ""));
-      const end = parseClock(m[3]! + (endMer ?? ""));
-      // "10-12pm" is 10:00 to 12:00: a start that borrowed "pm" and landed after the end
-      // takes the other half of the day.
-      if (!m[2] && endMer && start !== null && end !== null && start >= end)
-        start = parseClock(m[1]! + (endMer === "pm" ? "am" : "pm"));
-      if (start === null || end === null || end <= start) return false;
-      out.time = start;
-      out.length ??= end - start;
+      const [from, to] = [m[1]!, m[3]!];
+      const [fromMer, toMer] = [m[2]?.toLowerCase(), m[4]?.toLowerCase()];
+      const bare = !fromMer && !toMer;
+      if (bare && !(from.includes(":") && to.includes(":"))) return false;
+      const range = bare ? bareRange(from, to) : meridiemRange(from, fromMer, to, toMer);
+      if (!range) return false;
+      out.time = range.start;
+      out.length ??= range.length;
     },
   );
 
@@ -287,7 +352,7 @@ export function parseTask(input: string, today: CivilDate): ParsedTask {
     if (out.time !== undefined) return false;
     const viaAt = Boolean(m[1]);
     if (!viaAt && /^\d{1,2}$/.test(m[2]!)) return false;
-    const time = parseClock(m[2]!, viaAt);
+    const time = spokenClock(m[2]!, viaAt);
     if (time === null) return false;
     out.time = time;
   });
@@ -295,6 +360,10 @@ export function parseTask(input: string, today: CivilDate): ParsedTask {
   // today / fri / next fri / 13 oct / in 3 days (optionally "on")
   take(new RegExp(`(?<!\\S)(?:on\\s+)?(${DATE})${END}`, "i"), "date", (m) => {
     if (out.date) return false;
+    // "register for the SAT" is about the test. In "CALL MUM SAT", or with nothing else but
+    // phrases already read ("SAT 5pm"), capitals say nothing.
+    const others = masked.slice(0, m.index) + masked.slice(m.index + m[0].length);
+    if (/\bSAT\b/.test(m[1]!) && /\p{Ll}/u.test(others)) return false;
     const date = parseDate(m[1]!, today);
     if (!date) return false;
     out.date = date;
@@ -302,8 +371,9 @@ export function parseTask(input: string, today: CivilDate): ParsedTask {
   });
 
   if (out.repeat && !out.date) out.date = firstOccurrence(out.repeat, today);
-  // A reminder or a time needs a day to ring or show on: today, unless the sentence names one.
-  if ((out.reminders.length || out.time !== undefined) && !out.date) out.date = today;
+  // A time needs a day to show on, and a reminder one to ring on: today, unless the sentence
+  // names one. With a due date, reminders count back from that instead (see reminderAnchor).
+  if (!out.date && (out.time !== undefined || (out.reminders.length && !out.deadline))) out.date = today;
   // Punctuation a phrase left behind goes too: "Mum's birthday ," and "call the bank .".
   out.title = masked
     .replace(/\s+/g, " ")
