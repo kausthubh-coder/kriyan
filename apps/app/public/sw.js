@@ -1,7 +1,7 @@
 // Kriyan's service worker: the app opens offline, and reminders arrive with the tab closed.
-// - Pages (every route is the one index.html): network first, so a deploy shows at once; the
-//   last copy when offline. The app then shows its offline notice.
-// - /_expo/static/* and /assets/*: cache first. Expo names them by content hash, so a cached
+// - Pages (every route is the one index.html): the last copy at once, refreshed behind it, so the
+//   app opens without waiting for the network and a deploy shows on the next open.
+// - /_expo/static/*, /assets/* and /fonts/*: cache first. Expo names them by content hash, so a cached
 //   file never goes stale.
 // - Clerk's script from its CDN: the cached copy, refreshed in the background. Clerk's "who is
 //   signed in" answers: from the network, the last one when offline.
@@ -45,23 +45,23 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (request.mode === "navigate") {
     event.respondWith(page(request));
-  } else if (url.pathname.startsWith("/_expo/static/") || url.pathname.startsWith("/assets/")) {
+  } else if (/^\/(_expo\/static|assets|fonts)\//.test(url.pathname)) {
     event.respondWith(hashed(request));
   }
 });
 
+/** The last shell at once, refreshed behind it: a deploy shows on the next open. */
 async function page(request) {
   const cache = await caches.open(VERSION);
-  try {
-    const response = await fetch(request);
+  const hit = await cache.match(SHELL);
+  const update = fetch(request).then(async (response) => {
     if (response.ok && (response.headers.get("content-type") ?? "").includes("text/html"))
       await cache.put(SHELL, response.clone());
     return response;
-  } catch (error) {
-    const shell = await cache.match(SHELL);
-    if (shell) return shell;
-    throw error;
-  }
+  });
+  if (!hit) return update;
+  update.catch(() => undefined);
+  return hit;
 }
 
 async function hashed(request) {

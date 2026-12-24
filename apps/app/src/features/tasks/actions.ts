@@ -5,6 +5,7 @@ import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { api } from "@kriyan/convex/api";
 import type { Id } from "@kriyan/convex/dataModel";
 import { convex } from "@/data/convex";
+import { placeLocal } from "@/data/optimistic";
 import { createStore } from "@/data/store";
 import { formatDay } from "@kriyan/core/format";
 import { formatClock, todayIn } from "@kriyan/core/dates";
@@ -148,7 +149,11 @@ export interface Placement {
 export function placeTasks(ids: Id<"tasks">[], date: string | null, time?: number | null) {
   playSound("tick");
   return convex
-    .mutation(api.tasks.move, { ids, date, ...(time !== undefined ? { time } : {}) })
+    .mutation(
+      api.tasks.move,
+      { ids, date, ...(time !== undefined ? { time } : {}) },
+      { optimisticUpdate: (store, args) => placeLocal(store, args.ids, args) },
+    )
     .catch((e: unknown) => showToast(errorText(e)));
 }
 
@@ -165,7 +170,11 @@ export function moveTasks(tasks: Placement[], date: string | null, time?: number
   const text =
     tasks.length === 1 && only ? `Moved to ${where}: ${only.title}` : `Moved ${tasks.length} to ${where}`;
   return convex
-    .mutation(api.tasks.move, { ids: tasks.map((t) => t._id), date, ...(time !== undefined ? { time } : {}) })
+    .mutation(
+      api.tasks.move,
+      { ids: tasks.map((t) => t._id), date, ...(time !== undefined ? { time } : {}) },
+      { optimisticUpdate: (store, args) => placeLocal(store, args.ids, args) },
+    )
     .then(() => {
       showToast(text, { label: "Undo", run: () => void undoMove(tasks) });
     })
@@ -228,7 +237,11 @@ export function fillTask(
   playSound("tick");
   const range = `${formatClock(time)}–${formatClock(time + length)}`;
   return convex
-    .mutation(api.tasks.update, { id: task._id, date, time, length })
+    .mutation(
+      api.tasks.update,
+      { id: task._id, date, time, length },
+      { optimisticUpdate: (store) => placeLocal(store, [task._id], { date, time, length }) },
+    )
     .then(() =>
       showToast(`${task.title}, ${range}`, {
         label: "Undo",

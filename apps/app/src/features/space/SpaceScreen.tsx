@@ -5,13 +5,13 @@
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { Link, router, type Href } from "expo-router";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { Archive, ChevronRight, Ellipsis, Palette, Pencil, Plus } from "lucide-react-native";
 import { api } from "@kriyan/convex/api";
 import type { Id } from "@kriyan/convex/dataModel";
 import { formatDay } from "@kriyan/core/format";
 import { useClock } from "@/data/time";
-import { useSpaceView, type SpaceView } from "@/data/views";
+import { useLive, useSpaceView, type SpaceView } from "@/data/views";
 import { NoteEditor, NoteToolbarHost } from "@/features/notes/NoteEditor";
 import { GoalCard } from "@/features/progress/GoalCard";
 import { ListRow } from "@/features/shell/ListRow";
@@ -33,8 +33,7 @@ import { AddSpace, ColorPicker } from "./AddSpace";
 
 function useSpaceDays(id: Id<"spaces">) {
   const { today } = useClock();
-  const { isAuthenticated } = useConvexAuth();
-  return useQuery(api.navigation.spaceDays, isAuthenticated ? { id, today } : "skip");
+  return useLive(api.navigation.spaceDays, { id, today });
 }
 
 export function SpaceScreen({ id }: { id: Id<"spaces"> }) {

@@ -24,6 +24,7 @@ import { diffDays, formatClock, type CivilDate } from "@kriyan/core/dates";
 import { formatDay, formatDue, formatDuration, describeReminder, describeRepeat } from "@kriyan/core/format";
 import { parseTask, type ParsedTask, type SpanKind } from "@kriyan/core/parse";
 import type { Repeat } from "@kriyan/core/repeat";
+import { addLocal } from "@/data/optimistic";
 import { useClock } from "@/data/time";
 import { useSpaces, type SpaceNode } from "@/data/views";
 import { ensureNotifications } from "@/features/notifications/register";
@@ -182,7 +183,9 @@ export const QuickAdd = forwardRef<QuickAddHandle, Props>(function QuickAdd(
 ) {
   const { today } = useClock();
   const spaces = useSpaces();
-  const addText = useMutation(api.tasks.addText);
+  const addText = useMutation(api.tasks.addText).withOptimisticUpdate((store, args) =>
+    addLocal(store, args, today),
+  );
   const update = useMutation(api.tasks.update);
   const addHabit = useMutation(api.organize.addHabit);
   const phone = useIsPhone();
@@ -224,6 +227,8 @@ export const QuickAdd = forwardRef<QuickAddHandle, Props>(function QuickAdd(
     if (!value || submitting.current) return;
     submitting.current = true;
     setBusy(true);
+    // The task shows at once, so the field is ready for the next one; a refusal puts the words back.
+    setText("");
     try {
       if (kind === "habit") {
         const space = parsed.spaceName ? findSpace(spaces, parsed.spaceName) : undefined;
@@ -252,9 +257,9 @@ export const QuickAdd = forwardRef<QuickAddHandle, Props>(function QuickAdd(
         if (parsed.reminders.length || parsed.time !== undefined) void ensureNotifications();
       }
       playSound("tick");
-      setText("");
       onAdded?.();
     } catch (e) {
+      setText((typed) => typed || value);
       showToast(errorText(e));
     } finally {
       submitting.current = false;

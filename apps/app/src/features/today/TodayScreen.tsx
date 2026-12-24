@@ -15,7 +15,7 @@ import { formatDate } from "@kriyan/core/format";
 import { dueDayWord, nextGap } from "@kriyan/core/today";
 import { createStore } from "@/data/store";
 import { useClock } from "@/data/time";
-import { useDue } from "@/data/views";
+import { prefetchDay, useDue } from "@/data/views";
 import { quickAddTarget, selection } from "@/features/shell/context";
 import { checkHabit, completeTask, fillTask } from "@/features/tasks/actions";
 import { QuickAdd, whenWords, type QuickAddHandle } from "@/features/tasks/QuickAdd";
@@ -58,6 +58,13 @@ export function TodayScreen() {
   const stored = shownDay.useValue((d) => d);
   const day = stored ?? today;
   const data = useDay(day);
+  // The days ← and → go to, once this one is up.
+  const loaded = data !== undefined;
+  useEffect(() => {
+    if (!loaded) return;
+    const id = setTimeout(() => [1, -1].forEach((by) => prefetchDay(addDays(day, by))), 300);
+    return () => clearTimeout(id);
+  }, [day, loaded]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const close = useCallback(() => setSheet(null), []);
   const setDay = useCallback((d: string) => shownDay.set(d === today ? null : d), [today]);

@@ -4,8 +4,9 @@
 // phone in your hand, so they're kept on the device (on unless turned off).
 
 import { useEffect } from "react";
-import { useConvexAuth, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { api } from "@kriyan/convex/api";
+import { useAuthed } from "@/data/views";
 import { readLocal, writeLocal } from "./storage";
 
 let on = false;
@@ -15,7 +16,7 @@ let on = false;
  * renders it once, so the flag is right before any screen plays a sound.
  */
 export function SoundSetting() {
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useAuthed();
   const profile = useQuery(api.account.profile, isAuthenticated ? {} : "skip");
   useEffect(() => {
     if (!isAuthenticated) on = false;
