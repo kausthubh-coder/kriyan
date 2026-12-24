@@ -418,7 +418,7 @@ export function EditSheet({
                       ? reminders.filter((x) => !(x.kind === "before" && x.minutes === minutes))
                       : [...reminders, { kind: "before", minutes }];
                     if (!on) void ensureNotifications();
-                    void save({ reminders: next, ...(task.date ? {} : { date: today }) });
+                    void save({ reminders: next, ...(task.date || task.deadline ? {} : { date: today }) });
                   }}
                 />
               );

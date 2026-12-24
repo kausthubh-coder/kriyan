@@ -130,6 +130,14 @@ describe("reminders", () => {
     expect(reminderBody({ date: "2026-10-16", time: 540 }, "2026-10-13")).toBe("Fri 16 Oct at 09:00");
     expect(reminderBody({ date: "2027-01-02" }, "2026-12-30")).toBe("Sat 2 Jan 2027");
   });
+
+  test("a reminder for something due says when it's due", () => {
+    const due = { date: "2026-10-16", time: 1020, due: true };
+    expect(reminderBody(due, "2026-10-16")).toBe("Due today, 17:00");
+    expect(reminderBody(due, "2026-10-15")).toBe("Due tomorrow, 17:00");
+    expect(reminderBody(due, "2026-10-13")).toBe("Due Fri 16 Oct, 17:00");
+    expect(reminderBody({ date: "2026-10-16", due: true }, "2026-10-15")).toBe("Due tomorrow");
+  });
 });
 
 describe("layout", () => {

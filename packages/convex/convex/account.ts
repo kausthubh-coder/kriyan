@@ -54,7 +54,8 @@ export const rescheduleReminders = internalMutation({
     const page = await ctx.db
       .query("tasks")
       .withIndex("by_owner_and_deletedAt_and_doneAt_and_date", (q) =>
-        q.eq("ownerId", ownerId).eq("deletedAt", undefined).eq("doneAt", undefined).gte("date", "0000"),
+        // Tasks with no day too: one with a due date rings before it.
+        q.eq("ownerId", ownerId).eq("deletedAt", undefined).eq("doneAt", undefined),
       )
       .paginate({ numItems: 100, cursor });
     for (const task of page.page) if (task.reminders.length) await scheduleReminders(ctx, task._id);

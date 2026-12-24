@@ -2,7 +2,7 @@
 // lives in one place: validation, repeats, reminders, completion and undo.
 
 import { ConvexError } from "convex/values";
-import { addDays, isCivilDate, todayIn } from "@kriyan/core/dates";
+import { addDays, diffDays, isCivilDate, todayIn } from "@kriyan/core/dates";
 import { formatDay } from "@kriyan/core/format";
 import { firstOccurrence, parseTask } from "@kriyan/core/parse";
 import {
@@ -26,6 +26,7 @@ import {
   type SeriesUndo,
 } from "@kriyan/core/repeat";
 import { validateReminder, type Reminder } from "@kriyan/core/reminders";
+import { staysOnItsDay } from "@kriyan/core/today";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { getProfile, owned } from "./owner";
@@ -202,17 +203,31 @@ export async function createTask(
   return id;
 }
 
+/**
+ * The today a sentence was typed on. The device's own wins, because the profile's time zone may
+ * be another device's; one more than a day out is a wrong clock or a long-delayed save.
+ */
+function typedOn(today: string | undefined, timeZone: string): string {
+  const here = todayIn(timeZone);
+  if (today === undefined) return here;
+  if (!isCivilDate(today)) throw new ConvexError("Send today as YYYY-MM-DD.");
+  return Math.abs(diffDays(today, here)) <= 1 ? today : here;
+}
+
 /** Quick add: one sentence becomes a task, creating the #space if it doesn't exist yet. */
 export async function addFromText(
   ctx: MutationCtx,
   ownerId: string,
   text: string,
-  options: { source: "app" | "agent"; defaults?: Partial<TaskFields>; addedBy?: string } = {
-    source: "app",
-  },
+  options: {
+    source: "app" | "agent";
+    defaults?: Partial<TaskFields>;
+    addedBy?: string;
+    today?: string;
+  } = { source: "app" },
 ): Promise<Id<"tasks">> {
   const profile = await getProfile(ctx, ownerId);
-  const parsed = parseTask(text, todayIn(profile.timeZone));
+  const parsed = parseTask(text, typedOn(options.today, profile.timeZone));
   const spaceId = parsed.spaceName
     ? await resolveSpacePath(ctx, ownerId, parsed.spaceName)
     : options.defaults?.spaceId;
@@ -572,8 +587,8 @@ export interface Placement {
 }
 
 /**
- * Closes the day: what's still open today moves to tomorrow, keeping its time. Events stay
- * (you attended them or you didn't) and so do an agent's proposals, which wait for a yes.
+ * Closes the day: what's still open today moves to tomorrow, keeping its time. Events and
+ * birthdays stay (see staysOnItsDay) and so do an agent's proposals, which wait for a yes.
  */
 export async function closeDay(ctx: MutationCtx, ownerId: string, today: string): Promise<Placement[]> {
   if (!isCivilDate(today)) throw new ConvexError("Send today as YYYY-MM-DD.");
@@ -583,7 +598,8 @@ export async function closeDay(ctx: MutationCtx, ownerId: string, today: string)
       .withIndex("by_owner_and_date", (q) => q.eq("ownerId", ownerId).eq("date", today))
       .take(500)
   ).filter(
-    (t) => t.deletedAt === undefined && t.doneAt === undefined && !t.event && t.proposedBy === undefined,
+    (t) =>
+      t.deletedAt === undefined && t.doneAt === undefined && !staysOnItsDay(t) && t.proposedBy === undefined,
   );
   const undos = await moveTasks(
     ctx,

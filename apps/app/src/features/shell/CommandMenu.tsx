@@ -177,7 +177,7 @@ function Menu() {
         ) : undefined,
         run: async () => {
           try {
-            await addText({ text: query.trim() });
+            await addText({ text: query.trim(), today });
             showToast(`Added: ${parsed.title}`);
           } catch (e) {
             showToast(errorText(e));

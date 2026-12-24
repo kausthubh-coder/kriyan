@@ -4,6 +4,7 @@
 
 import { addDays, diffDays, formatClock, weekday, type CivilDate } from "./dates.ts";
 import { formatDate, WEEKDAY_SHORT } from "./format.ts";
+import type { Repeat } from "./repeat.ts";
 import type { SpaceColor } from "./tokens.ts";
 
 /** How tall a block is: about 1.05 px a minute, never under 58 px so its title and line fit. */
@@ -19,6 +20,14 @@ export function formatSpan(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m ? `${h} h ${m}` : `${h} h`;
+}
+
+/**
+ * What belongs to its day: an event (you attended it or you didn't) and a yearly date such as a
+ * birthday. Closing the day and Review never offer to move one to tomorrow.
+ */
+export function staysOnItsDay(task: { event: boolean; repeat?: Repeat | null | undefined }): boolean {
+  return task.event || task.repeat?.freq === "year";
 }
 
 /** One thing on the day, whatever it came from (a task, an event, a routine, a habit). */

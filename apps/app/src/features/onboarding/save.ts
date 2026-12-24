@@ -33,8 +33,11 @@ async function save(name: string | null) {
     return;
   }
   if (d.task) {
-    const dated = parseTask(d.task.text, d.task.date).date;
-    await convex.mutation(api.tasks.addText, { text: d.task.text, ...(dated ? {} : { date: d.task.date }) });
+    // Read as of the day it was typed. One with only a due date keeps no day, as in quick add.
+    const { text, date: today } = d.task;
+    const parsed = parseTask(text, today);
+    const placed = parsed.date ?? parsed.deadline;
+    await convex.mutation(api.tasks.addText, { text, today, ...(placed ? {} : { date: today }) });
   }
   await convex.mutation(api.account.updateProfile, {
     ...(d.hours ? { dayStart: d.wake, dayEnd: d.wind } : {}),

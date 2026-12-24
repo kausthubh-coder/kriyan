@@ -237,6 +237,7 @@ export const QuickAdd = forwardRef<QuickAddHandle, Props>(function QuickAdd(
         const date = parsed.date ? undefined : (fallback ?? (kind === "event" ? today : undefined));
         const id = await addText({
           text: value,
+          today,
           ...(date ? { date } : {}),
           ...(defaultSpaceId && !parsed.spaceName ? { spaceId: defaultSpaceId } : {}),
         });

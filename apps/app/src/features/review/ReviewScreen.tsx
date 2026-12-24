@@ -29,6 +29,7 @@ import {
 import { addDays, formatClock, startOfWeek } from "@kriyan/core/dates";
 import { formatDate, formatDuration } from "@kriyan/core/format";
 import { longestFree } from "@kriyan/core/layout";
+import { staysOnItsDay } from "@kriyan/core/today";
 import { useClock } from "@/data/time";
 import { useTodayView, useWeekView, type TaskView, type TodayView } from "@/data/views";
 import { useFocusSummary } from "@/features/focus/focusSummary";
@@ -71,11 +72,13 @@ export function ReviewScreen() {
   // The queue is fixed when the review starts, so handling one doesn't reshuffle the rest.
   const [queue, setQueue] = useState<TaskView[] | null>(null);
   if (view && queue === null) {
-    setQueue([
-      ...view.earlier,
-      ...view.scheduled.filter((t) => !t.done && !t.event && !t.proposedBy && !t.projected),
-      ...view.anytime,
-    ]);
+    setQueue(
+      [
+        ...view.earlier,
+        ...view.scheduled.filter((t) => !t.done && !t.proposedBy && !t.projected),
+        ...view.anytime,
+      ].filter((t) => !staysOnItsDay(t)),
+    );
   }
   const open = (queue ?? []).filter((t) => !handled.includes(t._id));
   const done = view ? [...view.scheduled.filter((t) => t.done && !t.event), ...view.done] : [];
@@ -532,7 +535,7 @@ function FullButton({ label, onPress }: { label: string; onPress: () => void }) 
 
 const COMMIT = 110;
 
-/** One open thing, with four places to put it. Swipe right for Tomorrow, left to let it go. */
+/** One open thing, with the places to put it. Swipe right for Tomorrow, left to let it go. */
 function DecideCard({
   task,
   next,
@@ -651,18 +654,21 @@ function DecideCard({
           </Animated.View>
         </GestureDetector>
       </View>
-      {/* Four equal places to put it, two by two (b2.html `.rv-acts`). */}
+      {/* The places to put it, two by two (b2.html `.rv-acts`). A repeat always has a day, so it
+          can't go to the Inbox. */}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: s.s3, marginTop: s.s4 }}>
         <Tile primary icon={ArrowRight} label="Tomorrow" onPress={toTomorrow} />
         <Tile ref={pickRef} icon={CalendarDays} label="Pick a day" onPress={() => setPicking(true)} />
-        <Tile
-          icon={Inbox}
-          label="Inbox"
-          onPress={() => {
-            void moveTasks([task], null);
-            onDone(task);
-          }}
-        />
+        {task.repeat ? null : (
+          <Tile
+            icon={Inbox}
+            label="Inbox"
+            onPress={() => {
+              void moveTasks([task], null);
+              onDone(task);
+            }}
+          />
+        )}
         <Tile icon={X} label={task.repeat ? "Skip this one" : "Let it go"} onPress={letGo} />
       </View>
       {/* Leaves this one where it is and moves on to the next. */}
@@ -698,7 +704,7 @@ function DecideCard({
 /** B2's tall stack (`.rv-stack`). */
 const CARD_HEIGHT = 236;
 
-/** One of the four places for an open thing: half the width, 56 tall, filled. */
+/** One of the places for an open thing: half the width, 56 tall, filled. */
 const Tile = forwardRef<
   View,
   { icon: typeof ArrowRight; label: string; onPress: () => void; primary?: boolean }
