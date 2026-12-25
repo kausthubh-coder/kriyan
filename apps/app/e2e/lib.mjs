@@ -2,6 +2,7 @@
 // account (code 424242 on the dev instance), and screenshot at phone and desktop widths.
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { launchBrowser } from "../../../scripts/browser.mjs";
 
 const root = new URL("../../../", import.meta.url);
@@ -19,7 +20,9 @@ export const EMAIL = process.env.KRIYAN_TEST_EMAIL ?? "kriyan.app.qa+clerk_test@
 export const PASSWORD = process.env.KRIYAN_TEST_PASSWORD ?? "Calm-planner-2026!";
 
 export async function launch() {
-  return launchBrowser();
+  const browser = await launchBrowser();
+  browser.on("context", (ctx) => ctx.on("page", watch));
+  return browser;
 }
 
 const STATE = artifact("auth-state.json");
@@ -102,13 +105,118 @@ export async function signIn(page) {
   await page.waitForURL((u) => !u.pathname.startsWith("/sign-in"), { timeout: 20000 });
 }
 
-/** Waits until skeletons are gone and the fonts are in. */
+// What each page still waits for. A fixed pause is either too short on a busy machine or wasted.
+const traffic = new WeakMap();
+
+/** Follows a page's requests and its Convex socket, so `settle` knows when every answer is in. */
+function watch(page) {
+  const t = { requests: new Set(), sockets: new Set(), last: Date.now() };
+  traffic.set(page, t);
+  const touch = () => (t.last = Date.now());
+  page.on("request", (r) => {
+    // A new document drops whatever the old one was waiting for.
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) t.requests.clear();
+    t.requests.add(r);
+    touch();
+  });
+  const done = (r) => (t.requests.delete(r), touch());
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  page.on("websocket", (ws) => {
+    if (!/\/api\/[^/]+\/sync$/.test(new URL(ws.url()).pathname)) return;
+    const socket = { querySet: 0, identity: 0, seen: { querySet: 0, identity: 0 }, calls: new Set() };
+    let chunks = [];
+    t.sockets.add(socket);
+    ws.on("framesent", ({ payload }) => {
+      const m = JSON.parse(String(payload));
+      if (m.type === "ModifyQuerySet") socket.querySet = m.newVersion;
+      else if (m.type === "Authenticate") socket.identity = m.baseVersion + 1;
+      else if (m.type === "Mutation" || m.type === "Action") socket.calls.add(m.requestId);
+      touch();
+    });
+    ws.on("framereceived", ({ payload }) => {
+      let m = JSON.parse(String(payload));
+      if (m.type === "Ping") return;
+      if (m.type === "TransitionChunk") {
+        chunks.push(m.chunk);
+        if (chunks.length < m.totalParts) return;
+        m = JSON.parse(chunks.join(""));
+        chunks = [];
+      }
+      if (m.type === "Transition") socket.seen = m.endVersion;
+      else if (m.requestId !== undefined) socket.calls.delete(m.requestId);
+      touch();
+    });
+    ws.on("close", () => (t.sockets.delete(socket), touch()));
+  });
+}
+
+const answered = (t) =>
+  !t.requests.size &&
+  [...t.sockets].every(
+    (s) => !s.calls.size && s.seen.querySet >= s.querySet && s.seen.identity >= s.identity,
+  );
+
+const QUIET = 200;
+
+/**
+ * Waits until the screen is final: it shows something, no skeleton is left, the fonts are in, every
+ * request and Convex query has its answer, and then nothing changes for 200 ms. After 20 seconds it
+ * gives up waiting for quiet, as a page that polls or is offline never gets there.
+ */
 export async function settle(page) {
-  await page.waitForLoadState("networkidle").catch(() => undefined);
+  const t = traffic.get(page);
+  await page.waitForLoadState(t ? "load" : "networkidle").catch(() => undefined);
   await page.waitForFunction(() => document.body.innerText.trim().length > 0, null, { timeout: 60000 });
-  await page
-    .waitForFunction(() => !document.querySelector('[data-testid="skeleton"]'), null, { timeout: 20000 })
-    .catch(() => undefined);
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(500);
+  const until = Date.now() + 20000;
+  while (Date.now() < until) {
+    const pending = t && (!answered(t) || Date.now() - t.last < QUIET);
+    if (!pending && (await still(page))) {
+      if (!t || (answered(t) && Date.now() - t.last >= QUIET)) return;
+    }
+    await page.waitForTimeout(25);
+  }
+}
+
+/** True when the page has its fonts, shows no skeleton and its DOM stays untouched for 200 ms. */
+function still(page) {
+  return page
+    .evaluate(async (quiet) => {
+      await document.fonts.ready;
+      if (document.querySelector('[data-testid="skeleton"]')) return false;
+      return new Promise((resolve) => {
+        const finish = (ok) => (clearTimeout(timer), observer.disconnect(), resolve(ok));
+        const observer = new MutationObserver(() => finish(false));
+        const timer = setTimeout(() => finish(true), quiet);
+        observer.observe(document, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          attributes: true,
+        });
+      });
+    }, QUIET)
+    .catch(() => false); // the page navigated under us
+}
+
+/** How many pages a script checks at once: half the cores, 2 to 6. PAGES=1 goes one at a time. */
+const PAGES = Number(process.env.PAGES) || Math.min(6, Math.max(2, availableParallelism() >> 1));
+
+/**
+ * Runs `job` on every item, a few at a time, and returns the results in the items' order. `report`
+ * gets each result as soon as it and all before it are in, so the output reads the same every run.
+ */
+export async function inParallel(items, job, report = () => undefined) {
+  const results = [];
+  let next = 0;
+  let reported = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = { value: await job(items[i]) };
+      while (results[reported]) report(results[reported++].value);
+    }
+  };
+  await Promise.all(Array.from({ length: PAGES }, worker));
+  return results.map((r) => r.value);
 }

@@ -2,7 +2,8 @@
 // every screen and open state at 390 and 1440 (apps/app/e2e/critly-signed-in.mjs), plus the
 // sign-in screen signed out. Signed out, every other route redirects to sign-in, so a check
 // without the saved sign-in would pass while looking at one screen; it stops instead.
-//   bun run lint:ui        exit 0 clean, 1 findings, 2 couldn't run
+//   bun run lint:ui                exit 0 clean, 1 findings, 2 couldn't run
+//   bun run lint:ui today goals    only those screens, while you work on them
 // A script rather than `${PORT_APP}` in package.json, because bun's shell on Windows leaves that
 // unexpanded and the check then exits 2 without running.
 import { spawnSync } from "node:child_process";
@@ -30,9 +31,13 @@ if (!existsSync(saved))
     `No saved sign-in at ${saved}: run \`node apps/app/e2e/seed.mjs\` once (it signs in as the test account and saves the session), then run this again.`,
   );
 
-const run = spawnSync(process.execPath, [join(root, "apps", "app", "e2e", "critly-signed-in.mjs")], {
-  cwd: root,
-  stdio: "inherit",
-  env: { ...process.env, PORT_APP: port },
-});
+const run = spawnSync(
+  process.execPath,
+  [join(root, "apps", "app", "e2e", "critly-signed-in.mjs"), ...process.argv.slice(2)],
+  {
+    cwd: root,
+    stdio: "inherit",
+    env: { ...process.env, PORT_APP: port },
+  },
+);
 process.exit(run.status === 0 || run.status === 1 ? run.status : 2);
