@@ -6,8 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "bun scripts/build.ts",
-    "typecheck": "tsc -p tsconfig.json",
-    "lint": "tsc -p tsconfig.json --noUnusedLocals --noUnusedParameters",
+    "typecheck": "tsc -p tsconfig.json --noUnusedLocals --noUnusedParameters",
     "test": "vitest run"
   },
   "devDependencies": {

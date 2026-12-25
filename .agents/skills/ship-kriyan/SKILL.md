@@ -49,7 +49,7 @@ Production still signs in through the Clerk dev instance (`aware-glowworm-503`);
 ## 1. Ready
 
 - `git status --short` prints nothing, and `git merge-base --is-ancestor origin/main HEAD` succeeds. If `main` moved, rebase onto `origin/main` and run the check again.
-- `bun run check` passes (about 3.5 minutes).
+- `bun run check` passes (under a minute on a quiet Mac).
 - Every changed feature was driven with `verify-kriyan`, and its evidence is in `.artifacts/app/`.
 - Write the rollback for each surface you are about to touch (section 8) into your reply before deploying.
 
