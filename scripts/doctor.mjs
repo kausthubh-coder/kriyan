@@ -12,8 +12,7 @@ import {
   PORT_KEYS,
   SHARED_DEV,
   SITE_ENV,
-  backendEnvNames,
-  backendEnvValue,
+  backendEnv,
   git,
   inCloud,
   isLocal,
@@ -121,13 +120,13 @@ else {
     site?.NEXT_PUBLIC_CONVEX_URL === backend.CONVEX_URL &&
     site?.NEXT_PUBLIC_CONVEX_SITE_URL === backend.CONVEX_SITE_URL;
   pointed ? ok("app and site use that backend") : fail("the app or site points at another backend", SETUP);
-  const names = existsSync(stamp) ? backendEnvNames() : null;
+  const env = existsSync(stamp) ? await backendEnv() : null;
   const needed = ["CLERK_JWT_ISSUER_DOMAIN", "KRIYAN_SERVICE_SECRET"];
-  if (!names) warn("couldn't read the backend's env vars");
+  if (!env) warn("couldn't read the backend's env vars");
   else {
-    const unset = needed.filter((n) => !names.has(n));
+    const unset = needed.filter((n) => !(n in env));
     if (unset.length) fail(`backend lacks ${unset.join(", ")}`, SETUP);
-    else if (backendEnvValue("CLERK_JWT_ISSUER_DOMAIN") === PLACEHOLDER_ISSUER)
+    else if (env.CLERK_JWT_ISSUER_DOMAIN === PLACEHOLDER_ISSUER)
       warn("backend has a placeholder Clerk issuer: sign-in is off; the agent API and the CLI work");
     else ok("backend has its env vars");
   }

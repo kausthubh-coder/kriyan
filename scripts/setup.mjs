@@ -17,8 +17,7 @@ import {
   PORTS_FILE,
   PORT_KEYS,
   SITE_ENV,
-  backendEnvNames,
-  backendEnvValue,
+  backendEnv,
   convex,
   inCloud,
   isLocal,
@@ -243,11 +242,11 @@ const wanted = {
   CLERK_JWT_ISSUER_DOMAIN: issuer ?? PLACEHOLDER_ISSUER,
   KRIYAN_SERVICE_SECRET: site.KRIYAN_SERVICE_SECRET,
 };
-const names = backendEnvNames();
-if (!names) stop("couldn't read the local backend's env vars (`bunx convex env list` in packages/convex)");
+const env = await backendEnv();
+if (!env) stop("couldn't read the local backend's env vars (`bunx convex env list` in packages/convex)");
 for (const [name, value] of Object.entries(wanted)) {
   // Compare values, not names: a regenerated secret or a newly set Clerk key must reach the backend.
-  if (names.has(name) && (!value || backendEnvValue(name) === value)) continue;
+  if (name in env && (!value || env[name] === value)) continue;
   if (!value) {
     log("missing", `${name} for the local backend: the dev env files don't provide it`);
     continue;
