@@ -29,6 +29,7 @@ Every task in a new worktree starts with `worktree-kriyan`. Ship only with `ship
 - Set up a worktree: `bun run setup` (deps, dev env from `~/.kriyan/dev-env`, its own ports and local Convex backend; safe to rerun)
 - Doctor: `bun run doctor` (read-only; run it first when anything looks off)
 - Dev: `bun run dev` (this worktree's backend, the app on the web and the site, on the ports in `.env.ports`)
+- Dev for app work: `bun run dev convex app`. Start the site only when you open it; each server holds memory the other threads need.
 - Tests for one package: `bun run --filter @kriyan/core test` (also `@kriyan/convex`, `@kriyan/cli`)
 - Full check, what CI runs: `bun run check`
 - UI check against the running app, signed in: `bun run lint:ui` (every screen at 390 and 1440 with the saved sign-in from `node apps/app/e2e/seed.mjs`; without one it exits 2)
