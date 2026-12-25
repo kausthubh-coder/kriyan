@@ -19,6 +19,26 @@ if (!SITE || !SECRET) throw new Error("Run `bun run setup`: the dev env files ar
 if (!/^(anonymous|local):/.test(DEPLOYMENT))
   throw new Error(`Refusing to touch ${DEPLOYMENT}: this checkout's local backend only.`);
 
+const BACKEND = envOf("packages/convex/.env.local", "CONVEX_URL");
+
+/**
+ * Runs any function on the local backend, internal ones too, as `convex run` does but without the
+ * seconds the CLI takes to start. `identity` is who it runs as.
+ */
+export async function run(kind, path, args = {}, identity) {
+  const config = new URL("packages/convex/.convex/local/default/config.json", root);
+  const { adminKey } = JSON.parse(readFileSync(config, "utf8"));
+  const actingAs = identity ? `:${btoa(JSON.stringify(identity))}` : "";
+  const res = await fetch(`${BACKEND}/api/${kind}`, {
+    method: "POST",
+    headers: { authorization: `Convex ${adminKey}${actingAs}`, "content-type": "application/json" },
+    body: JSON.stringify({ path, args, format: "json" }),
+  });
+  const body = await res.json().catch(() => null);
+  if (body?.status !== "success") throw new Error(`${path}: ${res.status} ${body?.errorMessage ?? ""}`);
+  return body.value;
+}
+
 const USER_FILE = artifact("user.json");
 export const saveUser = (userId) => writeFileSync(USER_FILE, JSON.stringify({ userId }));
 export const savedUser = () =>
