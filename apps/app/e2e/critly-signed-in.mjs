@@ -1,12 +1,13 @@
 // Runs the Critly check on the signed-in app: every screen at 390 and 1440, plus the open
 // states (task panel, repeat editor, command menu, quick add), and the sign-in screen signed
 // out. Uses the saved sign-in from seed.mjs. `bun run lint:ui` runs this.
-//   node apps/app/e2e/critly-signed-in.mjs        (exit 1 on any finding, 2 if it couldn't run)
+//   node apps/app/e2e/critly-signed-in.mjs [screen ...]   only those screens, by name ("task sheet")
+// (exit 1 on any finding, 2 if a screen couldn't open)
 
 import { existsSync, readFileSync } from "node:fs";
 import { expectCritly } from "@kausthubh/critly/playwright";
 import { op } from "./api.mjs";
-import { artifact, BASE, launch, settle, signedInContext } from "./lib.mjs";
+import { artifact, BASE, inParallel, launch, settle, signedInContext } from "./lib.mjs";
 
 process.chdir(new URL("../../../", import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1"));
 
@@ -164,44 +165,24 @@ process.on("unhandledRejection", (error) => {
 });
 
 const browser = await launch();
-let failures = 0;
-let checks = 0;
-for (const viewport of [
+const viewports = [
   { width: 390, height: 844 },
   { width: 1440, height: 900 },
-]) {
-  // The sign-in screen, signed out.
-  const out = await browser.newContext({ viewport, reducedMotion: "reduce" });
-  const signInPage = await out.newPage();
-  signInPage.setDefaultTimeout(60000);
-  await signInPage.goto(`${BASE}/sign-in`);
-  await settle(signInPage);
-  checks++;
-  try {
-    await expectCritly(signInPage, undefined, { scheme: "dark" });
-    const focus = await focusPass(signInPage, viewport);
-    if (focus.length)
-      throw new Error(focus.map((f) => `✕ focus-ring\n  where ${f.where}\n  actual ${f.actual}`).join("\n"));
-    console.log(`ok   sign-in ${viewport.width}`);
-  } catch (error) {
-    failures++;
-    console.log(`FAIL sign-in ${viewport.width}\n${String(error.message).split("Fix the UI")[0]}`);
-  }
-  await out.close();
+];
 
-  const ctx = await signedInContext(browser, viewport);
-  for (const screen of screens) {
-    const page = await ctx.newPage();
-    page.setDefaultTimeout(60000);
+/** Opens one screen and checks it. Returns the outcome (ok, failing or unopened) and the lines to print. */
+async function check({ screen, viewport, ctx }) {
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(60000);
+  const name = `${screen.name} ${viewport.width}`;
+  try {
     try {
       await screen.go(page);
+      await settle(page);
     } catch (error) {
-      // Put back whatever the state changed (the list layout) before giving up.
-      await screen.after?.();
-      throw error;
+      // One missing button must not hide what the other screens have to say.
+      return { outcome: "unopened", text: `SKIP ${name} didn't open: ${error.message}` };
     }
-    await settle(page);
-    checks++;
     try {
       await expectCritly(page, undefined, { scheme: "dark" });
       const focus = await focusPass(page, viewport);
@@ -209,16 +190,49 @@ for (const viewport of [
         throw new Error(
           focus.map((f) => `✕ focus-ring\n  where ${f.where}\n  actual ${f.actual}`).join("\n"),
         );
-      console.log(`ok   ${screen.name} ${viewport.width}`);
+      return { outcome: "ok", text: `ok   ${name}` };
     } catch (error) {
-      failures++;
-      console.log(`FAIL ${screen.name} ${viewport.width}\n${String(error.message).split("Fix the UI")[0]}`);
+      return { outcome: "failing", text: `FAIL ${name}\n${String(error.message).split("Fix the UI")[0]}` };
     }
+  } finally {
+    // Put back whatever the state changed (the list layout), also when the screen never opened.
     await screen.after?.();
     await page.close();
   }
-  await ctx.close();
+}
+
+// The sign-in screen is checked signed out, in a context of its own.
+const signInScreen = { name: "sign-in", go: (p) => p.goto(`${BASE}/sign-in`) };
+const names = [signInScreen, ...screens].map((s) => s.name);
+const only = process.argv.slice(2);
+const unknown = only.filter((name) => !names.includes(name));
+if (unknown.length) throw new Error(`no screen called ${unknown.join(", ")}; there's ${names.join(", ")}`);
+const wanted = (screen) => !only.length || only.includes(screen.name);
+const jobs = [];
+for (const viewport of viewports) {
+  if (wanted(signInScreen)) {
+    const signedOut = await browser.newContext({ viewport, reducedMotion: "reduce" });
+    jobs.push({ screen: signInScreen, viewport, ctx: signedOut });
+  }
+  const ctx = await signedInContext(browser, viewport);
+  for (const screen of screens.filter(wanted)) jobs.push({ screen, viewport, ctx });
+}
+const report = (r) => console.log(r.text);
+// A screen with an `after` changes the account's settings, which every open page would show.
+const results = await inParallel(
+  jobs.filter((j) => !j.screen.after),
+  check,
+  report,
+);
+for (const job of jobs.filter((j) => j.screen.after)) {
+  results.push(await check(job));
+  report(results.at(-1));
 }
 await browser.close();
-console.log(`critly signed in: ${failures} failing of ${checks} checks · exit ${failures ? 1 : 0}`);
-process.exit(failures ? 1 : 0);
+const count = (outcome) => results.filter((r) => r.outcome === outcome).length;
+const unopened = count("unopened");
+const exit = unopened ? 2 : count("failing") ? 1 : 0;
+console.log(
+  `critly signed in: ${count("failing")} failing of ${results.length} checks${unopened ? `, ${unopened} couldn't open` : ""} · exit ${exit}`,
+);
+process.exit(exit);
