@@ -69,6 +69,12 @@ export function useProgressView() {
   return useQuery(api.views.progress, useAuthed() ? { today } : "skip");
 }
 
+/** The dates a habit was checked, up to the real today whatever day is on screen. */
+export function useHabitDays(id: Id<"habits">) {
+  const { today } = useClock();
+  return useQuery(api.views.habitDays, useAuthed() ? { id, today } : "skip");
+}
+
 export function useSpaces() {
   return useQuery(api.views.spaces, useAuthed() ? {} : "skip");
 }

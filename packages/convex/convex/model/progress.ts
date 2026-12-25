@@ -1,9 +1,9 @@
 // Habits and goals.
 
 import { ConvexError } from "convex/values";
-import { isCivilDate, todayIn } from "@kriyan/core/dates";
+import { addDays, isCivilDate, todayIn } from "@kriyan/core/dates";
 import type { Id } from "../_generated/dataModel";
-import type { MutationCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { getProfile, owned } from "./owner";
 
 function unit(value: string): string {
@@ -93,6 +93,36 @@ export async function checkHabit(
     .unique();
   if (done && !existing) await ctx.db.insert("habitChecks", { ownerId, habitId: id, date: day });
   if (!done && existing) await ctx.db.delete(existing._id);
+}
+
+/** Days of checks a habit's card counts, today included: the same window as the Progress view. */
+const HABIT_DAYS = 182;
+
+/**
+ * The dates a habit was checked, oldest first. A habit that's gone or archived has none, rather
+ * than an error: a card can still be open on it when it's removed.
+ */
+export async function habitDays(
+  ctx: QueryCtx,
+  ownerId: string,
+  id: Id<"habits">,
+  today: string,
+): Promise<string[]> {
+  if (!isCivilDate(today)) throw new ConvexError("The date must look like 2026-10-13.");
+  const habit = await ctx.db.get(id);
+  if (!habit || habit.ownerId !== ownerId || habit.archivedAt !== undefined) return [];
+  const checks = await ctx.db
+    .query("habitChecks")
+    .withIndex("by_owner_and_habitId_and_date", (q) =>
+      q
+        .eq("ownerId", ownerId)
+        .eq("habitId", id)
+        .gte("date", addDays(today, 1 - HABIT_DAYS))
+        .lte("date", today),
+    )
+    // checkHabit keeps one check a day, so this is every one of them.
+    .take(HABIT_DAYS);
+  return checks.map((c) => c.date);
 }
 
 export async function createGoal(

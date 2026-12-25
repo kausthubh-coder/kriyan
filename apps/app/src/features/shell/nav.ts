@@ -4,10 +4,10 @@
 import { useConvexAuth, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@kriyan/convex/api";
-import { useInboxView, useSpaces, useTodayView, type SpaceNode } from "@/data/views";
-import { inboxCount } from "@/features/inbox/data";
+import { useClock } from "@/data/time";
+import { useSpaces, useTodayView, type SpaceNode } from "@/data/views";
 
-export type NavCounts = FunctionReturnType<typeof api.navigation.counts>;
+export type NavCounts = FunctionReturnType<typeof api.navigation.badges>["spaces"];
 
 export interface SpaceGroup {
   /** The top-level space the group is named after; null for the spaces with none inside them. */
@@ -45,11 +45,6 @@ export function groupSpaces(tree: SpaceNode[], counts: NavCounts | undefined): S
   return groups;
 }
 
-export function useNavCounts(): NavCounts | undefined {
-  const { isAuthenticated } = useConvexAuth();
-  return useQuery(api.navigation.counts, isAuthenticated ? {} : "skip");
-}
-
 /** What's still open on Today: due, planned without a time, and timed tasks (not classes). */
 export function useTodayCount(): number | undefined {
   const view = useTodayView();
@@ -63,11 +58,12 @@ export function useTodayCount(): number | undefined {
 
 export function useNav() {
   const tree = useSpaces();
-  const counts = useNavCounts();
-  const inbox = useInboxView();
+  const { isAuthenticated } = useConvexAuth();
+  const { today } = useClock();
+  const badges = useQuery(api.navigation.badges, isAuthenticated ? { today } : "skip");
   return {
-    groups: tree ? groupSpaces(tree, counts) : undefined,
-    inbox: inbox ? inboxCount(inbox) : undefined,
+    groups: tree ? groupSpaces(tree, badges?.spaces) : undefined,
+    inbox: badges?.inbox,
     today: useTodayCount(),
   };
 }

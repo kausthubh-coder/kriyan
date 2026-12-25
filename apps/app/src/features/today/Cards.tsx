@@ -22,7 +22,7 @@ import type { Reminder } from "@kriyan/core/reminders";
 import type { Repeat } from "@kriyan/core/repeat";
 import { fillLengths, formatSpan, isSpaceBlock } from "@kriyan/core/today";
 import { useClock } from "@/data/time";
-import { useGoals, useProgressView, useSpaceView, useTaskDoc, type TaskDoc } from "@/data/views";
+import { useGoals, useHabitDays, useSpaceView, useTaskDoc, type TaskDoc } from "@/data/views";
 import {
   checkHabit,
   completeTask,
@@ -388,13 +388,12 @@ export function HabitCard({
   onClose: () => void;
   panel?: boolean;
 }) {
-  const progress = useProgressView();
-  const history = progress?.habits.find((h) => h._id === habit._id)?.days ?? [];
+  const history = useHabitDays(habit._id);
   const [y, m] = day.split("-").map(Number) as [number, number];
   const monthKey = day.slice(0, 7);
   const first = `${monthKey}-01`;
   const daysIn = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const checked = new Set(history.filter((d) => d.done).map((d) => d.date));
+  const checked = new Set(history);
   if (habit.doneToday) checked.add(day);
   const weeks = new Map<string, number>();
   for (const d of checked) {

@@ -62,7 +62,7 @@ export async function scheduleReminders(ctx: MutationCtx, taskId: Id<"tasks">): 
   const next = nextReminders(task, profile.timeZone, Date.now());
   if (!next) return;
   for (const fireAt of next.instants) {
-    const jobId = await ctx.scheduler.runAt(fireAt, internal.reminders.fire, {
+    const jobId = await ctx.scheduler.runAt(fireAt, internal.reminders.due, {
       taskId,
       fireAt,
       date: next.date,
