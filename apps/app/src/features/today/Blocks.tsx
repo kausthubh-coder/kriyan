@@ -454,7 +454,8 @@ function MiniChip({
         >
           {title}
         </Txt>
-        {note ? <Txt style={[ty.small, { color: c.ink3 }]}>{note}</Txt> : null}
+        {/* ink2: a past block dims its chips, and ink3 drops under 4.5:1 there. */}
+        {note ? <Txt style={[ty.small, { color: c.ink2 }]}>{note}</Txt> : null}
       </View>
     </Press>
   );
