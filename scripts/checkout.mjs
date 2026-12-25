@@ -33,9 +33,12 @@ export const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowe
 /** KEY=value lines of an env file as an object, or null when the file is missing. */
 export function readEnv(file, dir = root) {
   const path = join(dir, file);
-  if (!existsSync(path)) return null;
-  return Object.fromEntries(
-    readFileSync(path, "utf8")
+  return existsSync(path) ? parseEnv(readFileSync(path, "utf8")) : null;
+}
+
+const parseEnv = (text) =>
+  Object.fromEntries(
+    text
       .split(/\r?\n/)
       .filter((l) => /^[A-Z0-9_]+=/.test(l))
       .map((l) => [
@@ -46,7 +49,6 @@ export function readEnv(file, dir = root) {
           .trim(),
       ]),
   );
-}
 
 /** A local backend lives in packages/convex/.convex/local and belongs to this checkout alone. */
 export const isLocal = (deployment) => /^(anonymous|local):/.test(deployment ?? "");
@@ -62,16 +64,40 @@ export function convex(args, options = {}) {
   });
 }
 
-/** Variable names set on this checkout's backend (values are never returned). */
-export function backendEnvNames() {
-  const listed = convex(["env", "list"]);
+/**
+ * The env vars on this checkout's backend as an object, or null when they can't be read. Callers must
+ * never print the values. A running backend answers in milliseconds; the CLI takes seconds a call,
+ * so it's only for a stopped backend, which it starts for the question.
+ */
+export async function backendEnv() {
+  const running = await runningBackendEnv();
+  if (running) return running;
+  const listed = convex(["env", "list"], { timeout: 60_000 });
   if (listed.status !== 0) return null;
-  return new Set(
-    listed.stdout
-      .split(/\r?\n/)
-      .filter((l) => /^[A-Z0-9_]+=/.test(l))
-      .map((l) => l.slice(0, l.indexOf("="))),
-  );
+  return parseEnv(listed.stdout);
+}
+
+async function runningBackendEnv() {
+  const url = readEnv(CONVEX_ENV)?.CONVEX_URL;
+  const config = join(root, "packages", "convex", ".convex", "local", "default", "config.json");
+  if (!url || !existsSync(config)) return null;
+  // The query `convex env list` runs.
+  const body = { path: "_system/cli/queryEnvironmentVariables", format: "json", args: {} };
+  try {
+    const res = await fetch(`${url}/api/query`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Convex ${JSON.parse(readFileSync(config, "utf8")).adminKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+    const { status, value } = await res.json();
+    return status === "success" ? Object.fromEntries(value.map((v) => [v.name, v.value])) : null;
+  } catch {
+    return null; // stopped, or a version that answers differently: the CLI knows
+  }
 }
 
 /** A cloud session (Claude Code on the web, Codex Cloud): a bare Linux clone with no dev env store. */
@@ -102,9 +128,3 @@ export const CLOUD_ENV = [
 
 /** The issuer setup gives the local backend when no Clerk key is known, so functions still push. */
 export const PLACEHOLDER_ISSUER = "https://clerk.invalid";
-
-/** One variable's value on this checkout's backend, or null. Callers must never print it. */
-export function backendEnvValue(name) {
-  const got = convex(["env", "get", name]);
-  return got.status === 0 && got.stdout.trim() ? got.stdout.trim() : null;
-}
