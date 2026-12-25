@@ -4,50 +4,37 @@
 //   node apps/app/e2e/seed.mjs --reset    reset only (an empty account)
 // Writes go through the agent API (see api.mjs); this checkout's local backend only.
 
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { op as apiOp, saveUser } from "./api.mjs";
-import { BASE, launch, settle, signedInContext } from "./lib.mjs";
+import { op as apiOp, run, saveUser } from "./api.mjs";
+import { launch, savedSignIn, signedInContext } from "./lib.mjs";
 
-const root = new URL("../../../", import.meta.url);
-// The Convex CLI run directly (no shell), so JSON arguments keep their quotes on Windows.
-const convexBin = fileURLToPath(new URL("node_modules/convex/bin/main.js", root));
-const convex = (...args) => {
-  try {
-    return execFileSync(process.execPath, [convexBin, ...args], {
-      cwd: new URL("packages/convex/", root),
-      encoding: "utf8",
-    }).trim();
-  } catch (e) {
-    // Node 24 on Windows can trip a libuv assertion while the CLI exits, after its work is
-    // done. The reset below is confirmed by polling, so only that crash is let through.
-    if (String(e.stderr).includes("UV_HANDLE_CLOSING")) return String(e.stdout ?? "").trim();
-    throw e;
-  }
-};
+/** The test account: from the saved sign-in, or by signing in through the app and saving that. */
+async function testAccount() {
+  const saved = await savedSignIn();
+  if (saved) return saved;
+  const browser = await launch();
+  await signedInContext(browser);
+  await browser.close();
+  const fresh = await savedSignIn();
+  if (!fresh) throw new Error("Couldn't sign in, or Clerk didn't answer. Is this machine online?");
+  return fresh;
+}
 
-const browser = await launch();
-const ctx = await signedInContext(browser);
-const page = await ctx.newPage();
-await page.goto(`${BASE}/today`);
-await settle(page);
-const userId = await page.evaluate(() => window.Clerk?.user?.id);
-if (!userId) throw new Error("Not signed in: no Clerk user on the page.");
-
+const { userId, name, issuer } = await testAccount();
 saveUser(userId);
 const op = (name, input) => apiOp(name, input, userId);
+const me = { subject: userId, issuer, tokenIdentifier: `${issuer}|${userId}` };
 
-// Reset: delete everything the test user owns, then wait until it's gone.
-const issuer = convex("env", "get", "CLERK_JWT_ISSUER_DOMAIN");
-convex("run", "account:deleteDataBatch", JSON.stringify({ ownerId: `${issuer}|${userId}` }));
+// Reset: delete everything the test user owns. The profile goes last, so once it's gone all of it is.
+await run("mutation", "account:deleteDataBatch", { ownerId: me.tokenIdentifier });
 for (let i = 0; ; i++) {
-  if (!(await op("list_spaces")).length) break;
-  if (i > 20) throw new Error("Reset didn't finish.");
-  await new Promise((r) => setTimeout(r, 500));
+  // Without a row this answers the defaults, which have no _id.
+  if (!("_id" in (await run("query", "account:profile", {}, me)))) break;
+  if (i > 100) throw new Error("Reset didn't finish.");
+  await new Promise((r) => setTimeout(r, 100));
 }
-// Opening the app recreates the profile with the browser's time zone, so "today" matches.
-await page.reload();
-await settle(page);
+// What the app does when this person opens it: a profile in the browser's time zone, so "today" matches.
+const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+await run("mutation", "account:ensureProfile", { timeZone, ...(name ? { name } : {}) }, me);
 console.log(`reset    ${userId}`);
 
 if (!process.argv.includes("--reset")) {
@@ -166,4 +153,3 @@ if (!process.argv.includes("--reset")) {
   });
   console.log("seeded   2 routines, 2 habits, 2 goals with entries, a study session for an exam in 7 days");
 }
-await browser.close();

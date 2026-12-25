@@ -24,6 +24,41 @@ export async function launch() {
 
 const STATE = artifact("auth-state.json");
 
+/** The dev Clerk instance's address, which its publishable key holds; undefined for any other key. */
+function clerkUrl() {
+  const file = new URL("apps/app/.env.local", root);
+  const key =
+    existsSync(file) &&
+    /^EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_(.*)$/m.exec(readFileSync(file, "utf8"))?.[1];
+  return key ? `https://${atob(key.trim()).replace(/\$$/, "")}` : undefined;
+}
+
+/**
+ * Asks Clerk who the saved session belongs to: one request, where loading the app takes seconds.
+ * Returns the user (and their token's issuer), null when nobody is signed in, or undefined when
+ * Clerk can't say: another deployment, offline.
+ */
+export async function savedSignIn() {
+  if (!existsSync(STATE)) return null;
+  const issuer = clerkUrl();
+  if (!issuer || !BASE.startsWith("http://localhost:")) return undefined;
+  const { cookies } = JSON.parse(readFileSync(STATE, "utf8"));
+  const browserToken = cookies.find((c) => c.name === "__clerk_db_jwt")?.value;
+  if (!browserToken) return undefined;
+  try {
+    const res = await fetch(`${issuer}/v1/client?__clerk_db_jwt=${encodeURIComponent(browserToken)}`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.status === 401) return null;
+    if (!res.ok) return undefined;
+    const { response } = await res.json();
+    const user = response?.sessions?.find((s) => s.status === "active")?.user;
+    return user ? { userId: user.id, name: user.first_name, issuer } : null;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * A context that is signed in: reuses the saved session, or signs in (or up) through the UI.
  * `colorScheme` is "light" (default) or "dark"; SCHEME=dark sets it for every script.
@@ -33,13 +68,15 @@ export async function signedInContext(
   viewport = { width: 1440, height: 900 },
   colorScheme = process.env.SCHEME ?? "light",
 ) {
-  if (existsSync(STATE)) {
+  const saved = await savedSignIn();
+  if (saved !== null) {
     const ctx = await browser.newContext({
       viewport,
       storageState: STATE,
       reducedMotion: "reduce",
       colorScheme,
     });
+    if (saved) return ctx;
     const page = await ctx.newPage();
     await page.goto(`${BASE}/today`);
     // Wait for whichever comes first: a signed-in Clerk user (design v5 has no navigation bar on
