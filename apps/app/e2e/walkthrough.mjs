@@ -5,7 +5,7 @@
 //   node apps/app/e2e/seed.mjs && node apps/app/e2e/walkthrough.mjs
 
 import { addDays, todayIn } from "@kriyan/core/dates";
-import { formatDay } from "@kriyan/core/format";
+import { formatDate, formatDay } from "@kriyan/core/format";
 import { op } from "./api.mjs";
 import { BASE, artifact, launch, settle, signedInContext } from "./lib.mjs";
 
@@ -92,15 +92,17 @@ const openRow = async (name) => {
 await step("add a goal from Goals and habits and link a task to it", async () => {
   await page.goto(`${BASE}/goals`);
   await settle(page);
-  if (!(await page.getByText("Launch Kriyan by 1 Nov", { exact: true }).count())) {
+  if (!(await page.getByText("Launch Kriyan", { exact: true }).count())) {
     await page.getByRole("button", { name: "Add a goal" }).click();
-    await page.getByRole("textbox", { name: "Goal" }).fill("Launch Kriyan by 1 Nov");
+    await page.getByRole("textbox", { name: "Goal" }).fill("Launch Kriyan");
     await page.getByRole("textbox", { name: "Target" }).fill("14");
     await page.getByRole("button", { name: "Add a due date" }).click();
     await page.getByRole("button", { name: "Next month" }).click();
-    await page.getByRole("button", { name: /^Sun 1 Nov/ }).click();
+    const [year, month] = today.split("-").map(Number);
+    const due = month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, "0")}-01`;
+    await page.getByRole("button", { name: new RegExp(`^${formatDate(due)}`) }).click();
     await page.getByRole("button", { name: "Add goal", exact: true }).last().click();
-    await page.getByText("Launch Kriyan by 1 Nov", { exact: true }).waitFor();
+    await page.getByText("Launch Kriyan", { exact: true }).waitFor();
   }
   await page.goto(`${BASE}/`);
   await settle(page);
@@ -108,14 +110,11 @@ await step("add a goal from Goals and habits and link a task to it", async () =>
   await panel.getByRole("button", { name: "Edit", exact: true }).click();
   const edit = page.getByRole("dialog", { name: "Edit Write MCP tools" });
   await edit.getByRole("button", { name: /^Goal/ }).click();
-  await page
-    .getByRole("dialog", { name: "Goal" })
-    .getByRole("radio", { name: "Launch Kriyan by 1 Nov" })
-    .click();
-  await edit.getByRole("button", { name: "Goal: Launch Kriyan by 1 Nov" }).waitFor();
+  await page.getByRole("dialog", { name: "Goal" }).getByRole("radio", { name: "Launch Kriyan" }).click();
+  await edit.getByRole("button", { name: "Goal: Launch Kriyan" }).waitFor();
   await edit.getByRole("button", { name: "Done", exact: true }).first().click();
   // The panel says what it counts toward.
-  await panel.getByText("Launch Kriyan by 1 Nov").waitFor();
+  await panel.getByText("Launch Kriyan").waitFor();
 });
 
 await step(
