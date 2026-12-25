@@ -5,6 +5,7 @@ import { query } from "./_generated/server";
 import { requireOwner } from "./model/owner";
 import { listSpaces, spaceTree } from "./model/spaces";
 import * as Focus from "./model/focus";
+import * as Progress from "./model/progress";
 import * as Views from "./model/views";
 
 export const today = query({
@@ -47,6 +48,12 @@ export const space = query({
 export const progress = query({
   args: { today: v.string() },
   handler: async (ctx, { today }) => Views.progressView(ctx, await requireOwner(ctx), today),
+});
+
+/** The dates one habit was checked in the last 182 days, oldest first, for its card on Today. */
+export const habitDays = query({
+  args: { id: v.id("habits"), today: v.string() },
+  handler: async (ctx, { id, today }) => Progress.habitDays(ctx, await requireOwner(ctx), id, today),
 });
 
 /** Focused minutes today and this week, by day and by goal. */

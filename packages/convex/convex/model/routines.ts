@@ -53,6 +53,8 @@ export interface RoutineView {
 const MAX_PARTS = 30;
 /** How far back a streak is counted. */
 const STREAK_DAYS = 366;
+/** The days before today that are read first. Most streaks end within them. */
+const FIRST_DAYS = 14;
 
 /** The parts that run on `date`, each with its index in the routine. */
 export function partsOn(routine: Pick<Doc<"routines">, "parts">, date: CivilDate) {
@@ -226,28 +228,45 @@ export async function routineViews(
   date: CivilDate,
   colorOf: (spaceId: Id<"spaces"> | undefined) => SpaceColor | null,
 ): Promise<RoutineView[]> {
-  const from = addDays(date, -STREAK_DAYS);
   const out: RoutineView[] = [];
   for (const routine of await liveRoutines(ctx, ownerId)) {
     const today = partsOn(routine, date);
     if (today.length === 0) continue;
-    const ticks = await ctx.db
-      .query("routineTicks")
-      .withIndex("by_owner_and_routineId_and_date", (q) =>
-        q.eq("ownerId", ownerId).eq("routineId", routine._id).gte("date", from).lte("date", date),
-      )
-      .take(STREAK_DAYS * MAX_PARTS);
-    const ticked = new Set(ticks.map((t) => `${t.date}#${t.index}`));
+    const habitIds = new Set(routine.parts.flatMap((p) => (p.habitId ? [p.habitId] : [])));
+    const ticked = new Set<string>();
     const checked = new Set<string>();
-    for (const habitId of new Set(routine.parts.flatMap((p) => (p.habitId ? [p.habitId] : [])))) {
-      const checks = await ctx.db
-        .query("habitChecks")
-        .withIndex("by_owner_and_habitId_and_date", (q) =>
-          q.eq("ownerId", ownerId).eq("habitId", habitId).gte("date", from).lte("date", date),
-        )
-        .take(STREAK_DAYS + 1);
-      for (const c of checks) checked.add(`${c.date}#${habitId}`);
-    }
+    // The next window to load, in days back from `date`.
+    let newest = 0;
+    let oldest = FIRST_DAYS;
+    // Today rereads this on every change, so history loads newest first, only as far as the streak goes.
+    const loadBackTo = async (daysBack: number) => {
+      while (newest <= daysBack) {
+        const from = addDays(date, -oldest);
+        const to = addDays(date, -newest);
+        // Never cuts a window short: a day has at most one tick per part and one check per habit.
+        const limit = (oldest - newest + 1) * MAX_PARTS;
+        const ticks = await ctx.db
+          .query("routineTicks")
+          .withIndex("by_owner_and_routineId_and_date", (q) =>
+            q.eq("ownerId", ownerId).eq("routineId", routine._id).gte("date", from).lte("date", to),
+          )
+          .take(limit);
+        for (const t of ticks) ticked.add(`${t.date}#${t.index}`);
+        for (const habitId of habitIds) {
+          const checks = await ctx.db
+            .query("habitChecks")
+            .withIndex("by_owner_and_habitId_and_date", (q) =>
+              q.eq("ownerId", ownerId).eq("habitId", habitId).gte("date", from).lte("date", to),
+            )
+            .take(limit);
+          for (const c of checks) checked.add(`${c.date}#${habitId}`);
+        }
+        newest = oldest + 1;
+        // Twice as many days as the last window: 14, 28, 56 and so on.
+        oldest = Math.min(oldest * 2 + FIRST_DAYS, STREAK_DAYS);
+      }
+    };
+    await loadBackTo(0);
     const partDone = (part: { index: number; habitId?: Id<"habits"> }, day: CivilDate) =>
       ticked.has(`${day}#${part.index}`) ||
       (part.habitId !== undefined && checked.has(`${day}#${part.habitId}`));
@@ -267,7 +286,10 @@ export async function routineViews(
         habitId: p.habitId ?? null,
         done: partDone(p, date),
       })),
-      streak: streak(routine, date, done, doneOn),
+      streak: await streak(routine, date, done, async (day, daysBack) => {
+        await loadBackTo(daysBack);
+        return doneOn(day);
+      }),
       done,
     });
   }
@@ -278,17 +300,17 @@ export async function routineViews(
  * Days in a row the routine was all done, counting back from yesterday, plus today once it's done:
  * a morning that hasn't happened yet doesn't break the streak. Days with no part don't count either way.
  */
-export function streak(
+async function streak(
   routine: Pick<Doc<"routines">, "parts">,
   date: CivilDate,
   doneToday: boolean,
-  doneOn: (day: CivilDate) => boolean,
-): number {
+  doneOn: (day: CivilDate, daysBack: number) => Promise<boolean>,
+): Promise<number> {
   let count = doneToday ? 1 : 0;
   for (let i = 1; i <= STREAK_DAYS; i++) {
     const day = addDays(date, -i);
     if (partsOn(routine, day).length === 0) continue;
-    if (!doneOn(day)) break;
+    if (!(await doneOn(day, i))) break;
     count++;
   }
   return count;

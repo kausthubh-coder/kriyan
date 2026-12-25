@@ -10,20 +10,35 @@ import { internal } from "./_generated/api";
 import type { FunctionReference } from "convex/server";
 import { env, httpAction, internalMutation, internalQuery } from "./_generated/server";
 import { agentName } from "./model/activity";
+import { getProfile } from "./model/owner";
 import { ownerForToken } from "./model/tokens";
 
+/** A token's last use is written at most this often. */
+const TOUCH_EVERY_MS = 3_600_000;
+const touchDue = (lastUsedAt: number | undefined) => (lastUsedAt ?? 0) < Date.now() - TOUCH_EVERY_MS;
+
+/** Everything a request needs before its operation, in one query because Convex bills per call. */
 export const tokenOwner = internalQuery({
   args: { token: v.string() },
-  handler: async (ctx, { token }) => ownerForToken(ctx, token),
+  handler: async (ctx, { token }) => {
+    const found = await ownerForToken(ctx, token);
+    if (!found) return null;
+    let timeZone: string | null = null;
+    try {
+      ({ timeZone } = await getProfile(ctx, found.ownerId));
+    } catch {
+      // Writes don't need the zone, so they mustn't fail here. A read asks again where errors become JSON.
+    }
+    return { ...found, timeZone };
+  },
 });
 
 export const touchToken = internalMutation({
   args: { id: v.id("accessTokens") },
   handler: async (ctx, { id }) => {
     const row = await ctx.db.get(id);
-    // Write at most once an hour.
-    if (row && (row.lastUsedAt ?? 0) < Date.now() - 3_600_000)
-      await ctx.db.patch(id, { lastUsedAt: Date.now() });
+    // Checked again here: the token may have been revoked or touched since the caller looked.
+    if (row && touchDue(row.lastUsedAt)) await ctx.db.patch(id, { lastUsedAt: Date.now() });
   },
 });
 
@@ -61,11 +76,14 @@ export function validatorMessage(message: string): string | null {
   return lines.slice(0, 3).join(" ").slice(0, 500);
 }
 
-/** Who is calling: the owner, and the name their changes are listed under. */
+/**
+ * Who is calling: the owner, the name their changes are listed under, and their time zone when
+ * the token lookup already read it.
+ */
 async function authenticate(
   ctx: Parameters<Parameters<typeof httpAction>[0]>[0],
   req: Request,
-): Promise<{ ownerId: string; agent: string } | null> {
+): Promise<{ ownerId: string; agent: string; timeZone: string | null } | null> {
   const bearer = req.headers
     .get("authorization")
     ?.replace(/^Bearer\s+/i, "")
@@ -76,11 +94,12 @@ async function authenticate(
   const issuer = env.CLERK_JWT_ISSUER_DOMAIN;
   if (secret && issuer && user && (await sameSecret(bearer, secret)))
     // A connector signed in through the site has no name of its own; agents name themselves.
-    return CLERK_USER.test(user) ? { ownerId: `${issuer}|${user}`, agent: "" } : null;
+    return CLERK_USER.test(user) ? { ownerId: `${issuer}|${user}`, agent: "", timeZone: null } : null;
   const found = await ctx.runQuery(internal.http.tokenOwner, { token: bearer });
   if (!found) return null;
-  await ctx.runMutation(internal.http.touchToken, { id: found.id });
-  return { ownerId: found.ownerId, agent: found.name };
+  // The clock is read here, not in the query, where it would break Convex's caching.
+  if (touchDue(found.lastUsedAt)) await ctx.runMutation(internal.http.touchToken, { id: found.id });
+  return { ownerId: found.ownerId, agent: found.name, timeZone: found.timeZone };
 }
 
 type AnyRef = FunctionReference<"query" | "mutation", "internal">;
@@ -131,7 +150,7 @@ http.route({
         op.kind === "write" ? { ...body, ownerId, agent } : { ...body, ownerId };
       let result: unknown;
       if (op.kind === "read") {
-        const zone = await ctx.runQuery(internal.agent.timeZone, { ownerId });
+        const zone = caller.timeZone ?? (await ctx.runQuery(internal.agent.timeZone, { ownerId }));
         result = await ctx.runQuery(ref as FunctionReference<"query", "internal">, {
           ...args,
           today: todayIn(zone),
